@@ -11,6 +11,7 @@
 - **Sections of a Live page have numbers.** Section headings get 1, 2, 3 and the headings under them 1.1, 1.2, so you can write "make 2.4 smaller" in the chat or in Ask for changes and the agent knows what you mean. A new version of a page keeps the numbers.
 - **Your first message stays in view when a chat starts in a new worktree.** It used to vanish for about 8 seconds while the chat moved. Now it stays in place until the agent answers, with its pictures, and comes back to the message box if the worktree can't be made. The "Worktree ready" line sits under your message instead of above it.
 - **Change an answer you already sent.** An answered page has **Take back answer** in its three dots, in Recent, the Inbox, Catch up and on the page itself. It opens the page again with everything you picked, wrote and attached, and the agent isn't told. Send it again and the same agent hears what you changed and adjusts its work. If you changed nothing, nothing is sent.
+- **Broadcast mode covers the iPhone's Live Activity.** Emails, keys and other private values in session, agent and project names are hidden there too, from its next update.
 - **Live pages open at once in the Inbox.** While you read one, the next two get ready out of sight, so there is no more waiting between them, also for pages from another computer. They make no sound, don't move and don't count as seen until you get to them. Going back to the page before is instant too.
 - **A page's row has the same menu as the page.** Share link, Open in browser, Star, Export page and Import answers no longer need the page open, in Recent, the Inbox and Catch up.
 - **A chat you open again keeps its pages.** Its open questions said Withdrawn after you closed the chat and opened it again.
@@ -125,7 +126,6 @@
 - **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
 - **Bold text next to Chinese and Japanese punctuation shows as bold.** Text like `**注意：**请先保存` kept its asterisks in chats and Live pages.
 - **Large files from the iPhone survive a dropped connection.** A file over 10 MB to a Mac or Linux computer arrives whole or not at all. If the connection is back within about a minute, sending goes on where it stopped, and it also goes on when you come back from another app within about two hours. Slow lines no longer end it after ten minutes. Smaller files go as before.
-- **Broadcast mode covers the iPhone's Live Activity.** Emails, keys and other private values in session, agent and project names are hidden there too, from its next update.
 
 ## 14.2.0 - 2026-12-25
 
