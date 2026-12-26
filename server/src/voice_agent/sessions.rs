@@ -24,6 +24,9 @@ pub(super) enum VoiceState {
     Working,
     WaitingOnQuestion,
     WaitingOnApproval,
+    /// Its turn is over and asked nothing, but a card, a to-do or an approval only the user can give
+    /// waits there ([`ForYou`] says which). Only listed, never a `SessionInfo::state`.
+    WaitingOnUser,
     Finished,
     Sleeping,
 }
@@ -34,6 +37,7 @@ impl VoiceState {
             Self::Working => "working",
             Self::WaitingOnQuestion => "waiting on a question",
             Self::WaitingOnApproval => "waiting on an approval",
+            Self::WaitingOnUser => "waiting on the user",
             Self::Finished => "idle (turn finished)",
             Self::Sleeping => "sleeping",
         }
@@ -42,7 +46,7 @@ impl VoiceState {
     fn order(self) -> u8 {
         match self {
             Self::WaitingOnApproval => 0,
-            Self::WaitingOnQuestion => 1,
+            Self::WaitingOnQuestion | Self::WaitingOnUser => 1,
             Self::Finished => 2,
             Self::Working => 3,
             Self::Sleeping => 4,
@@ -50,7 +54,10 @@ impl VoiceState {
     }
 
     pub(super) fn waits(self) -> bool {
-        matches!(self, Self::WaitingOnQuestion | Self::WaitingOnApproval)
+        matches!(
+            self,
+            Self::WaitingOnQuestion | Self::WaitingOnApproval | Self::WaitingOnUser
+        )
     }
 }
 
@@ -173,14 +180,15 @@ pub(super) struct ThreadParent {
 }
 
 impl SessionInfo {
-    /// The state the call lists it in: a finished turn with something waiting on the user
-    /// ([`ForYou`]) waits on a question, one with nothing left there is idle. A coordinator's
+    /// The state the call lists it in: a finished turn with open questions waits on a question, one
+    /// with only something else for the user ([`ForYou`]) on the user, any other is idle. A coordinator's
     /// thread has no dot of its own and keeps its turn's state.
     pub(super) fn shown_state(&self) -> VoiceState {
         match self.shown.state {
             Some(state) => state,
             None if !self.shown.turn_over || self.thread_of.is_some() => self.state,
-            None if self.for_you.total() > 0 => VoiceState::WaitingOnQuestion,
+            None if self.for_you.questions > 0 => VoiceState::WaitingOnQuestion,
+            None if self.for_you.total() > 0 => VoiceState::WaitingOnUser,
             None => VoiceState::Finished,
         }
     }
@@ -200,7 +208,7 @@ impl SessionInfo {
     /// or a question that is there to answer goes first, unless its agent exited. A question at a
     /// usage limit does not: answered, the session still would not go on.
     pub(super) fn attention(&self) -> Option<Attention> {
-        let asks = self.shown.turn_over && self.shown_state() == VoiceState::WaitingOnQuestion;
+        let asks = self.shown.turn_over && self.shown_state().waits();
         self.shown.attention.filter(|attention| match attention {
             Attention::AgentExited => true,
             Attention::AtUsageLimit { .. } => self.shown.state.is_none(),
@@ -208,11 +216,13 @@ impl SessionInfo {
         })
     }
 
-    /// Whether its own question card is open behind a title that still says working.
-    pub(super) fn asks_while_working(&self) -> bool {
+    /// Whether its own question card is open behind words that do not say so: a title that still
+    /// says working, or its usage limit.
+    pub(super) fn has_hidden_question_card(&self) -> bool {
         self.shown.question_card
             && self.thread_of.is_none()
-            && self.shown_state() == VoiceState::Working
+            && (self.shown_state() == VoiceState::Working
+                || matches!(self.attention(), Some(Attention::AtUsageLimit { .. })))
     }
 
     /// Whether anything there waits on the user, also while it works. A coordinator's thread has no
@@ -222,7 +232,7 @@ impl SessionInfo {
             return self.shown_state() == VoiceState::WaitingOnApproval;
         }
         self.for_you.total() > 0
-            || self.asks_while_working()
+            || self.has_hidden_question_card()
             || self.shown_state().waits()
             || self.attention().is_some_and(Attention::waits)
     }
@@ -276,7 +286,7 @@ impl SessionInfo {
         if let Some(for_you) = self.for_you.to_value() {
             value["waitingForYou"] = for_you;
         }
-        if self.asks_while_working() {
+        if self.has_hidden_question_card() {
             value["questionCardOpen"] = json!(true);
         }
         if let Some(parent) = &self.thread_of {

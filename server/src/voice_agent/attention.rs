@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::sessions::{SessionInfo, Shown, VoiceState};
-use crate::coordinators::{thread_prompt, thread_wait_info, ThreadState, ThreadWaitKind};
+use crate::coordinators::{
+    thread_prompt, thread_wait_info, usage_limit_behind_question, ThreadState, ThreadWaitKind,
+};
 use crate::presentation::attention_alerts::blocked_state;
 use crate::server::AppState;
 use crate::session_chat_options::SessionChatOptionDetector;
@@ -110,6 +112,12 @@ pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attentio
         ThreadWaitKind::UsageLimit => Some(Attention::AtUsageLimit {
             stuck: !wait.auto_recover,
         }),
+        // `thread_wait_info` names the question first.
+        ThreadWaitKind::Question if thread_prompt(session).is_some() => {
+            usage_limit_behind_question(session).map(|limit| Attention::AtUsageLimit {
+                stuck: !limit.auto_recover,
+            })
+        }
         // Its own card is there to answer.
         _ if thread_prompt(session).is_some() => None,
         ThreadWaitKind::SignIn | ThreadWaitKind::Other => Some(Attention::NeedsALook),
@@ -225,6 +233,9 @@ pub(super) fn announced(session: &SessionInfo) -> String {
         }
         Some(Attention::NeedsALook | Attention::Blocked) => format!("{who} needs a look."),
         Some(Attention::AgentExited) => format!("The agent in {who} exited."),
+        Some(Attention::AtUsageLimit { .. }) if session.has_hidden_question_card() => {
+            format!("{who} is at its usage limit, with a question card open.")
+        }
         Some(Attention::AtUsageLimit { .. }) => format!("{who} is at its usage limit."),
         None if state == VoiceState::WaitingOnApproval => {
             format!("{who} is waiting for your approval.")

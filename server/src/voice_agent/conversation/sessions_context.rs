@@ -131,7 +131,9 @@ impl Row {
             attention,
             sub_threads: session.threads,
             for_you,
-            question_card: state == VoiceState::Working && session.asks_while_working(),
+            question_card: (state == VoiceState::Working
+                || matches!(attention, Some(Attention::AtUsageLimit { .. })))
+                && session.has_hidden_question_card(),
         }
     }
 
@@ -234,7 +236,7 @@ impl Row {
             Some(Attention::Rang) => return "waitingOnApproval",
             Some(Attention::Blocked) => return "waitingOnQuestion",
             Some(Attention::AgentExited | Attention::AtUsageLimit { .. }) => {
-                return if self.for_you.total() > 0 {
+                return if self.for_you.total() > 0 || self.question_card {
                     "waitingOnQuestion"
                 } else {
                     "idle"
@@ -244,7 +246,7 @@ impl Row {
         }
         match self.state {
             VoiceState::Working => "working",
-            VoiceState::WaitingOnQuestion => "waitingOnQuestion",
+            VoiceState::WaitingOnQuestion | VoiceState::WaitingOnUser => "waitingOnQuestion",
             VoiceState::WaitingOnApproval => "waitingOnApproval",
             VoiceState::Finished => "idle",
             VoiceState::Sleeping if self.for_you.total() > 0 => "waitingOnQuestion",

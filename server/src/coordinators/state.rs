@@ -517,6 +517,15 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
     })
 }
 
+/// The usage limit of a session whose own question card is open: [`thread_wait_info`] names the
+/// question, and answered, the session still would not go on. `None` once it moved to another account.
+pub(crate) fn usage_limit_behind_question(session: &Value) -> Option<ThreadWaitInfo> {
+    if crate::accounts::carry_on::blocked_state(session).is_some() {
+        return None;
+    }
+    session_usage_limit_info(session, None, false)
+}
+
 /// Reads usage-limit recovery / quota-wait state from `runtimeSettings.accountRecovery` and
 /// `runtimeSettings.quotaLimit` (Q4476, Q4478): calm auto-recovering waits stay out of Needs you,
 /// while exhausted pools with no auto-resume escalate to manual user action.
