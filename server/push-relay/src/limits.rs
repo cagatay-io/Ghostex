@@ -2,8 +2,8 @@
 //! for the `/push/` routes also per alert, background and widget token, per mailbox and snapshot id, and per
 //! caller address for the ids it may create. A bucket holds `burst` requests and refills `per_minute` a minute.
 //! An idle bucket of the Live Activity route is forgotten after 10 minutes; one of the `/push/` routes only once it
-//! would have refilled completely (10 minutes at least). Each table is bounded: when it is full of busy keys a new
-//! key is refused rather than growing it.
+//! would have refilled completely (10 minutes at least). Each table is bounded: a new key in a table full of busy
+//! keys takes the place of the one unused the longest.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -179,8 +179,8 @@ impl<K: Eq + Hash + Clone> Limiter<K> {
     }
 
     /// A limiter whose table holds at most `max_keys` keys and forgets an idle bucket only once it would have
-    /// refilled completely (10 minutes at least), so forgetting never hands out more than the rate allows: a quota
-    /// of 20 an hour stays 20 an hour across a pause.
+    /// refilled completely (10 minutes at least), so a pause never hands out more than the rate allows: a quota of
+    /// 20 an hour stays 20 an hour. Only a full table forgets a bucket sooner (`take`).
     pub fn with_max_keys(rate: Rate, max_keys: usize) -> Self {
         let refill = Duration::try_from_secs_f64((rate.burst / rate.per_minute * 60.0).ceil())
             .unwrap_or(Duration::MAX);
@@ -193,12 +193,20 @@ impl<K: Eq + Hash + Clone> Limiter<K> {
     }
 
     /// Takes one request for `key` at `now`; `Err` carries how long until one is free.
+    ///
+    /// CDXC:Notifications 2026-12-26 WHY: a new key in a full table takes the oldest key's place instead of being refused, so a full table never keeps out a phone or computer the relay has not seen yet. The key that loses its place starts again with a full bucket.
     pub fn take(&self, key: &K, now: Instant) -> Result<(), Duration> {
         let mut buckets = self.buckets.lock().expect("limiter lock");
         if !buckets.contains_key(key) && buckets.len() >= self.max_keys {
             prune(&mut buckets, now, self.forget_after);
             if buckets.len() >= self.max_keys {
-                return Err(Duration::from_secs(60));
+                let oldest = buckets
+                    .iter()
+                    .min_by_key(|(_, bucket)| bucket.at)
+                    .map(|(key, _)| key.clone());
+                if let Some(oldest) = oldest {
+                    buckets.remove(&oldest);
+                }
             }
         }
         let rate = self.rate;

@@ -24,7 +24,7 @@ A Live Activity update (the times are examples; the relay checks them against it
   "contentState": { "updatedAt": "…", "counts": { "working": 1, "waiting": 0 }, "agents": [], "moreCount": 0 } }
 ```
 
-| Field | Accepted (anything else, and any field not listed for the route: 400. `null` counts as missing only for `contentState`, `staleDate`, `dismissalDate`, `priority`, `envelope`, `threadId`, `data` (and its `notificationId`, `worker`, `openSessionId` and `url`) and `sound`; `environment: null` gets 400, its default applies only when the field is omitted) |
+| Field | Accepted (anything else: 400. A field not listed for the route: 400 too, but `/push/v1/alert` ignores it, also inside `data`, and never passes it on. `null` counts as missing only for `contentState`, `staleDate`, `dismissalDate`, `priority`, `envelope`, `threadId`, `data` (and its `notificationId`, `worker`, `openSessionId`, `inboxItem` and `url`) and `sound`; `environment: null` gets 400, its default applies only when the field is omitted) |
 | --- | --- |
 | `token` | hex, 64 to 512 characters, whole bytes; sent lowercased. For `start`, the push-to-start token. |
 | `environment` | `production` (default, `api.push.apple.com`) or `sandbox` (`api.sandbox.push.apple.com`) |
@@ -34,10 +34,10 @@ A Live Activity update (the times are examples; the relay checks them against it
 | `staleDate` | optional, unix seconds from one minute ago to 12 hours ahead |
 | `dismissalDate` | `end` only, from one minute ago to 4 hours ahead; on `update` or `start` the relay answers 400 `dismissalDate is for end only.` |
 | `priority` | 5 or 10 |
-| `kind` | an event of the table below, or `background` |
+| `kind` | an event of the table below, `background`, or an event this relay does not know yet (1 to 64 printable ASCII characters without spaces): that alert shows "Open Ghostex to see what is new" and is `other` in the log |
 | `envelope` | optional; standard base64 with padding, at most 3072 bytes (413 above, checked before its form; for base64 bytes and characters are the same), decoding to the byte `1`, a 12-byte nonce and at least 16 more bytes. Sent unchanged as top-level `envelope`; the relay never decrypts it and cannot tell a ciphertext from other bytes. |
 | `threadId` | optional; 1 to 129 printable ASCII characters without spaces, taken whole (gxserver sends `<machineId>:<sessionId>`, and a machine id may hold a `:` itself); sent as `aps.thread-id` |
-| `data` | optional; exactly `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`), optional `openSessionId` (1 to 64 such characters; the session a tap opens instead of `sessionId`, as in gxserver's Expo push), optional `url` (a link starting with `ghostex://`, at most 128 such characters; the app link a tap follows, as in gxserver's Expo push, `server/src/push/message.rs`; for an agent that waits on a window gxserver sends `ghostex://remote-screen?…` with the window's and the screen's number instead of the Expo push's `screenTarget`, `server/src/push/relay_alert.rs`). Any other key, and any other link, fails the request with 400. `data.kind` is checked only for form. Sent as top-level `data`. |
+| `data` | optional; `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`), optional `openSessionId` (1 to 64 such characters; the session a tap opens instead of `sessionId`, as in gxserver's Expo push), optional `inboxItem` (1 to 128 such characters; the line of the Inbox a tap opens), optional `url` (a link starting with `ghostex://`, at most 128 such characters; the app link a tap follows, as in gxserver's Expo push, `server/src/push/message.rs`; for an agent that waits on a window gxserver sends `ghostex://remote-screen?…` with the window's and the screen's number instead of the Expo push's `screenTarget`, `server/src/push/relay_alert.rs`). Any other link fails the request with 400; any other key is left out of the push. `data.kind` is checked only for form. Sent as top-level `data`. |
 | `sound` | optional; `default`, or a sound file the phone app bundles: letters, digits, `_` and `-`, then `.caf`, `.wav` or `.aiff`, at most 64 characters in all (the rule of gxserver's `server/src/push/sounds.rs`). Sent as `aps.sound`; without it the alert is silent |
 
 An alert's payload is `{"aps":{"alert":{"title":"Ghostex","body":"<words>"},"mutable-content":1,"content-available":1,"thread-id":…,"sound":…},"envelope":…,"data":…}`
@@ -53,6 +53,7 @@ relay's:
 | `failed` | Ended with an error | `outOfMemory` | Stopped to free memory |
 | `usageLow` | Running low: sign in to another account on your computer | `approvalWaiting` | Waiting for your approval: tap to open Approvals |
 | `lowDisk` | Under 20 GB free. Storage on your computer shows what fills it. | `computerLoad` | Tap to have an agent free up room |
+| `signInEnds` | Renew it before then, or chats using it stop. | any other | Open Ghostex to see what is new |
 
 Answers of the push routes (JSON with `ok`):
 
@@ -125,7 +126,7 @@ entry can fit where a larger does not, and space an expiry or a smaller replacem
 mailbox `GET` frees none).
 Tables: 200,000 keys each on the Live Activity route, 7,000 for each of the eight per-address, per-token and
 per-id `/push/` tables. A new key in a full table makes it drop its idle keys; only if it is still full is the
-new key refused with 429 (`retryAfter` 60).
+key unused the longest dropped for it (its bucket starts full again when it comes back).
 
 ## Lifetimes
 
@@ -134,7 +135,7 @@ new key refused with 429 (`retryAfter` 60).
 | mailbox entry | store lifetime, checked on each access | 10 minutes from its last `PUT` | a `PUT` replaces it (its 10 minutes start again); a restart |
 | snapshot | store lifetime, checked on each access | 24 hours from its last `PUT` | a restart |
 | token Apple called gone (per environment; on `/push/` also per topic) | kept until the cleanup; a lookup does not check its age | until the cleanup once a minute finds it 24 hours old | when full (100,000 Live Activity, 7,000 `/push/`), expired then oldest go; a restart |
-| idle bucket | dropped by the cleanup once a minute, or when its table is full, once idle this long | Live Activity 10 minutes; `/push/` until it would be full again, at least 10 minutes (10 for addresses, alert tokens and ids, 40 for widget tokens, 60 for background tokens and new ids) | a restart |
+| idle bucket | dropped by the cleanup once a minute, or when its table is full, once idle this long | Live Activity 10 minutes; `/push/` until it would be full again, at least 10 minutes (10 for addresses, alert tokens and ids, 40 for widget tokens, 60 for background tokens and new ids) | when its table is full and a new key comes, the one unused the longest goes; a restart |
 | provider token (signed JWT) | reused while younger than this; kept until a push needs a new one | 40 minutes | the 403 renewal in step 8 |
 
 Store entries are removed when accessed after they expired: an expired entry is never handed out, and its memory
@@ -162,7 +163,7 @@ The relay does not authenticate its callers.
 - Strangers can fill the stores up to the caps: new ids then get `store-full` for everyone until space frees.
   Held ids can still be read and replaced by a value that fits, within the address and id quotas (429 with
   `Retry-After` is possible); a larger replacement can get 503 `store-full` at the byte cap and leaves the old
-  value stored unchanged. Many addresses can likewise fill a limit table (new keys get 429).
+  value stored unchanged. A full limit table refuses nobody: a new key takes the place of the one unused the longest.
 - The key is read at start from `AuthKey.p8` and `apns.conf`, which the deploy steps make readable only to root
   and the service's group; no answer or log line carries it or its two ids. Apple receives per push the token
   (in the path), push type, topic, priority, expiry, the signed provider token and the payload; a widget push
@@ -190,7 +191,7 @@ push-to-start table to 199,383 of 200,000, the dropped tokens to 100,000 and 7,0
 7,000 keys and the snapshot-id table to 5,000 of 7,000, the store to 5,000 entries and 5 MiB. Then 256 slow
 bodies held every place (64 more requests got 503, the 256 got 408), and 320 requests with 16 KiB bodies were
 sent at once, ten times: each of those 3,200 bodies was read and then refused with 429 because the `/push/`
-caller-address table was full, so none was processed further. The scope's peak was 115,806,208 bytes (110.4 MiB
+caller-address table was full, so none was processed further. (Since then a full table drops its oldest key instead, so such requests are processed; the tables hold no more than before.) The scope's peak was 115,806,208 bytes (110.4 MiB
 of 128 MiB): 96.7 MiB with the table counts above and the store full and no request open, 108.2 MiB with every
 place held by a slow body; the kernel did not kill the relay. Not measured: the production path (Caddy, TLS to
 Apple, the box's kernel, architecture and unit), requests that pass every check in parallel, more connections

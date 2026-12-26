@@ -1,8 +1,8 @@
 //! What a computer asks the `/push/` routes to send, checked, and the Apple payload built from it.
 //!
 //! An alert's visible words are the relay's own: the caller names an event (`kind`) and the relay shows that
-//! event's fixed words from `ALERT_WORDS` under the fixed title `ALERT_TITLE`, so nobody can put their own words
-//! into the alert's clear text through the relay. The names are meant to travel only inside `envelope`, which the
+//! event's fixed words from `ALERT_WORDS` (`OTHER_WORDS` for an event it does not know) under the fixed title
+//! `ALERT_TITLE`, so nobody can put their own words into the alert's clear text through the relay. The names are meant to travel only inside `envelope`, which the
 //! computer is meant to encrypt for the phone's notification service extension. What else reaches Apple readable
 //! is held to the form of identifiers: `threadId` is one identifier, `data` carries the identifiers a
 //! tap needs and an app link, and `sound` names a sound file of the app. The relay enforces form and size; that the
@@ -47,7 +47,16 @@ pub const ALERT_WORDS: &[(&str, &str)] = &[
         "Under 20 GB free. Storage on your computer shows what fills it.",
     ),
     ("computerLoad", "Tap to have an agent free up room"),
+    (
+        "signInEnds",
+        "Renew it before then, or chats using it stop.",
+    ),
 ];
+/// What the relay calls an event it does not know, in its log, and the words such an alert shows.
+///
+/// CDXC:Notifications 2026-12-26 WHY: computers get new kinds of notifications and new fields before this relay does, and a refusal would lose those alerts without anybody noticing. So an unknown event goes out with these words (a phone that opens the envelope shows the computer's own), and a field the relay does not know is left out of the push instead of failing it. It never passes such a field on, because nothing here has checked what is in it.
+pub const OTHER_KIND: &str = "other";
+pub const OTHER_WORDS: &str = "Open Ghostex to see what is new";
 /// The kind of a background push: no alert, only `content-available`.
 pub const BACKGROUND_KIND: &str = "background";
 /// The longest envelope, in base64 characters: with every other field at its limit, the payload stays under Apple's
@@ -65,6 +74,7 @@ const IDENTIFIER_MAX: usize = 64;
 /// gxserver's machine id and session id, each up to `IDENTIFIER_MAX`, joined by `:`.
 const THREAD_ID_MAX: usize = 2 * IDENTIFIER_MAX + 1;
 const NOTIFICATION_ID_MAX: usize = 128;
+const INBOX_ITEM_MAX: usize = 128;
 /// The only links an alert carries open the phone app.
 const APP_LINK_PREFIX: &str = "ghostex://";
 const APP_LINK_MAX: usize = 128;
@@ -80,15 +90,15 @@ const ALERT_TTL_S: i64 = 3600;
 const BACKGROUND_TTL_S: i64 = 600;
 const WIDGETS_TTL_S: i64 = 3600;
 
-/// The body of `POST /push/v1/alert`.
+/// The body of `POST /push/v1/alert`. A field that is not listed here is ignored (`OTHER_KIND` has the reason).
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct AlertRequest {
     /// The app's device token, hex.
     pub token: String,
     #[serde(default)]
     pub environment: Environment,
-    /// An event of `ALERT_WORDS`, or `background`.
+    /// An event of `ALERT_WORDS`, one this relay does not know yet, or `background`.
     pub kind: String,
     /// The title and body for the phone, standard base64, meant to be encrypted by the computer (the relay checks
     /// only the form). Alerts only.
@@ -111,9 +121,9 @@ pub struct AlertRequest {
 
 /// The identifiers a tap needs and the app link it may follow, as gxserver's Expo push carries them in `data`
 /// (`server/src/push/message.rs`). Meant to be identifiers and app links only, never names or text; the relay
-/// checks only their form.
+/// checks only their form. A field that is not listed here is left out of the push (`OTHER_KIND` has the reason).
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct AlertData {
     pub kind: String,
     pub machine_id: String,
@@ -126,6 +136,9 @@ pub struct AlertData {
     /// where the card is relayed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_session_id: Option<String>,
+    /// The line of the Inbox a tap opens, by its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_item: Option<String>,
     /// A link into the phone app that a tap follows instead of opening a session: gxserver sends
     /// `ghostex://accounts` when every account of a provider is out of usage, and
     /// `ghostex://remote-screen?…` with the window's and the screen's number when an agent waits on a window.
@@ -149,7 +162,7 @@ pub struct NativePush {
     pub token: String,
     pub environment: Environment,
     pub push_type: PushType,
-    /// For the log: the event, `background` or `widgets`.
+    /// For the log: the event (`other` for one this relay does not know), `background` or `widgets`.
     pub kind: &'static str,
     pub priority: u8,
     pub payload: Vec<u8>,
@@ -222,6 +235,10 @@ fn valid_data(data: &AlertData) -> bool {
             .open_session_id
             .as_deref()
             .is_none_or(|id| identifier(id, IDENTIFIER_MAX))
+        && data
+            .inbox_item
+            .as_deref()
+            .is_none_or(|id| identifier(id, INBOX_ITEM_MAX))
         && data.url.as_deref().is_none_or(valid_app_link)
 }
 
@@ -287,11 +304,12 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
             expiration: request.timestamp + BACKGROUND_TTL_S,
         });
     }
-    let Some((kind, words)) = alert_words(&request.kind) else {
+    if !identifier(&request.kind, IDENTIFIER_MAX) {
         return Err(Refusal::bad(
-            "kind must be an event this relay knows (README.md lists them) or background.",
+            "kind must be 1 to 64 printable characters without spaces.",
         ));
-    };
+    }
+    let (kind, words) = alert_words(&request.kind).unwrap_or((OTHER_KIND, OTHER_WORDS));
     let mut aps = Map::new();
     aps.insert(
         "alert".into(),
@@ -341,7 +359,7 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
     if let Some(data) = request.data {
         if !valid_data(&data) {
             return Err(Refusal::bad(
-                "data holds kind, machineId and sessionId (1 to 64 printable characters without spaces), optional notificationId (up to 128), optional worker, optional openSessionId (up to 64) and optional url (a ghostex:// link of up to 128).",
+                "data holds kind, machineId and sessionId (1 to 64 printable characters without spaces), optional notificationId (up to 128), optional worker, optional openSessionId (up to 64), optional inboxItem (up to 128) and optional url (a ghostex:// link of up to 128).",
             ));
         }
         body.insert(
