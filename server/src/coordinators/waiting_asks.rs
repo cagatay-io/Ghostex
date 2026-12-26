@@ -93,7 +93,8 @@ pub(crate) fn waiting_cards(db: &Connection, key: &SessionKey) -> Vec<(String, W
     cards
 }
 
-/// Whether a card or a Needs you to-do of `session` (its stored row) waits on the user now. Those of
+/// Whether a card, a Needs you to-do or something only the user may allow (owner_asks/) of `session`
+/// (its stored row) waits on the user now. Those of
 /// a silenced v1 coordinator never do: its dot shows none, so they must not keep it awake.
 pub(crate) fn inbox_waits_on_user(
     db: &Connection,
@@ -102,7 +103,8 @@ pub(crate) fn inbox_waits_on_user(
 ) -> bool {
     !super::v2_rollout::is_v1_silenced(db, key)
         && (crate::session_needs_you::open_count(session) > 0
-            || open_unsnoozed_ask_count(db, key) > 0)
+            || open_unsnoozed_ask_count(db, key) > 0
+            || crate::owner_asks::count_in(key) > 0)
 }
 
 /// How many of the stored `asks` of `item` wait; `read` holds the coordinator's read asks once an

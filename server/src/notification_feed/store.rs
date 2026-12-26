@@ -1,7 +1,36 @@
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::domain::{now_iso, sql_error, DomainRepository, DomainResult, DomainStateError};
+
+static NOTIFICATION_FEED_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+static NOTIFICATION_FEED_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Monotonic in-process generation bumped whenever `notification_feed` is written.
+pub(crate) fn notification_feed_write_generation() -> u64 {
+    NOTIFICATION_FEED_WRITE_GEN.load(Ordering::Acquire)
+}
+
+/// Number of active/uncommitted pooled writers to `notification_feed`.
+pub(crate) fn notification_feed_active_writers() -> usize {
+    NOTIFICATION_FEED_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+pub(crate) fn note_notification_feed_write_started() {
+    NOTIFICATION_FEED_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    NOTIFICATION_FEED_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) fn note_notification_feed_write_finished() {
+    NOTIFICATION_FEED_WRITE_GEN.fetch_add(1, Ordering::Release);
+    NOTIFICATION_FEED_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
+pub(crate) fn note_notification_feed_written() {
+    NOTIFICATION_FEED_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
 
 /// Newest rows the read endpoint returns. Mirrors NOTIFICATION_FEED_READ_LIMIT in the shared contract.
 pub(crate) const NOTIFICATION_FEED_READ_LIMIT: usize = 40;
@@ -19,7 +48,7 @@ pub(crate) const NOTIFICATION_FEED_KIND_CUSTOM: &str = "custom";
 /// A chat message could not be sent for good (session_chat_send_failure.rs), drawn red.
 pub(crate) const NOTIFICATION_FEED_KIND_SEND_FAILED: &str = "sendFailed";
 /// The `attentionEventId` (a column clients never receive) that marks a coordinator's "stopped
-/// getting reports" row (server/src/server/coordinator_runtime.rs): a `sendFailed` row the chat's
+/// getting reports" row (server/src/server/coordinator_runtime/): a `sendFailed` row the chat's
 /// own failed sends neither replace nor clear.
 ///
 /// CDXC:Coordinators 2026-11-10 WHY:
@@ -30,6 +59,11 @@ pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
 /// (CDXC:Notifications 2026-12-23, GitHub #2069, Q1126/Q1127). Clients receive only the additive
 /// boolean `coordinatorAsk: true`.
 pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
+/// A question only the user may answer for gxserver (owner_asks/): a worker's ask in every way but
+/// one, that it goes read by itself and not with the coordinator's last ask.
+pub(crate) const OWNER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:owner:";
+/// Ghostex's own question about a usage reset (accounts/reset_asks/), which goes read by itself too.
+pub(crate) const RESET_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:reset:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -58,6 +92,12 @@ pub(crate) const STORAGE_NOTIFICATION_SESSION_PREFIX: &str = "account:storage:";
 pub(crate) const NOTIFICATION_FEED_KIND_STORAGE: &str = "storage";
 /// The `projectId` Storage rows are stored under.
 pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
+/// Share links that can't come back (server/src/sharing/notice.rs): one row per notice, with the
+/// account prefix for the same reason as the Storage rows above, and `openView: "shareLinks"`, which
+/// opens Settings > Share Links.
+pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
+/// The `projectId` share link rows are stored under.
+pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
 /// This computer running low on disk or memory (server/src/computer_load/notice.rs): one row per
 /// episode under `COMPUTER_LOAD_NOTIFICATION_SESSION_ID`, which names no session, so the orphan
 /// sweep keeps it; it carries `computerLoad: true`, and a click starts a No project session with
@@ -430,12 +470,26 @@ pub(crate) fn mark_worker_ask_notifications_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5",
         params![
             now_iso(),
             session_id,
-            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{OWNER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{RESET_ASK_NOTIFICATION_PREFIX}%")
         ],
+    )
+    .map_err(sql_error)
+}
+
+/// Every unread row made for `attention_event_id`.
+pub(crate) fn mark_event_notifications_read(
+    db: &Connection,
+    attention_event_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE attentionEventId = ?2 AND readAt IS NULL",
+        params![now_iso(), attention_event_id],
     )
     .map_err(sql_error)
 }
@@ -757,11 +811,23 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     {
         item["coordinatorAsk"] = Value::Bool(true);
     }
+    // The line of the Inbox it is about, as `/api/readInbox` names it (inbox_list/approvals.rs).
+    if let Some(request) = attention_event_id
+        .as_deref()
+        .and_then(|id| id.strip_prefix(OWNER_ASK_NOTIFICATION_PREFIX))
+    {
+        item["inboxItem"] = Value::String(crate::inbox_list::approval_row_id(request));
+    }
     if item["sessionId"]
         .as_str()
         .is_some_and(|id| id.starts_with(STORAGE_NOTIFICATION_SESSION_PREFIX))
     {
         item["openView"] = Value::String("storage".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(SHARE_LINKS_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("shareLinks".to_string());
     } else if let Some(account_id) = item["sessionId"]
         .as_str()
         .and_then(|id| id.strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX))

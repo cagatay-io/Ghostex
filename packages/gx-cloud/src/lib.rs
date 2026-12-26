@@ -4,6 +4,7 @@
 //! provider calls and back. gxserver (`server/src/cloud_boxes/`) executes what it builds.
 
 pub mod agent37;
+pub mod agentbox;
 pub mod boat;
 pub mod http;
 pub mod ids;
@@ -16,5 +17,8 @@ pub mod pkce;
 pub mod prices;
 pub mod project_key;
 pub mod provider;
+pub mod run_box;
+pub mod run_files;
+pub mod services;
 pub mod state;
 pub mod ticket;

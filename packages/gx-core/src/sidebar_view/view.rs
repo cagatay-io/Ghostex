@@ -339,7 +339,7 @@ pub struct GroupCore {
     /// sessions show in their project is on (`worktree_fold.rs`): the header's Delete Worktree
     /// submenu lists them, and a folded row's menus act on its worktree's project.
     pub folded_worktrees: Vec<FoldedWorktree>,
-    /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
+    /// The group is a chat on a line of its own (`lanes.rs`).
     pub lane: Option<LaneView>,
     /// The one most urgent dot of all its chats, also of those a tag filter leaves out
     /// (`narrow_column.rs`).
@@ -360,15 +360,6 @@ pub struct LaneView {
     /// The user is in one of its chats and the lane is folded.
     pub holds_focus: bool,
     pub plan: super::lanes::LanePlan,
-}
-
-/// A web page open in the window that is in no lane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LanePage {
-    pub id: String,
-    pub title: String,
-    pub address: String,
-    pub focused: bool,
 }
 
 /// A worktree project drawn inside its parent project's group (`GroupCore::folded_worktrees`).
@@ -449,6 +440,10 @@ pub struct ProjectContextView {
     pub project_id: String,
     pub path: String,
     pub icon_data_url: Option<String>,
+    /// The letter or icon chosen for it, which its row draws in place of that picture.
+    pub icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
+    /// The colour chosen for its ghost in Gx Air, which nothing of Gx Max draws.
+    pub ghost_color: Option<String>,
     pub discovered_icon_data_url: Option<String>,
     pub diff_stats: ProjectDiffStats,
     pub worktree: Option<WorktreeView>,
@@ -700,18 +695,6 @@ pub struct RowNesting {
 }
 
 impl RowNesting {
-    /// Drops what a coordinator's row says about its threads' branches.
-    ///
-    /// CDXC:Islands 2026-12-23 DECISION: User (Q19), of folders and worktrees in Ghostex Flow: "i don't want anything in ghostex flow about this. let the agent handle it." So no thread in a lane offers to clean up its branch, and no coordinator tells what was cleaned up.
-    pub(super) fn leave_folders_to_the_agent(&mut self) {
-        self.cleanup_offers = 0;
-        self.auto_cleaned = 0;
-        self.auto_cleaned_undo = 0;
-        self.auto_kept = 0;
-        self.auto_kept_reasons = 0;
-        self.cleanup_in_banner = true;
-    }
-
     /// Draws the row `levels` higher: the rows above it that made those levels are gone.
     pub(super) fn lift(&mut self, levels: u8) {
         if levels == 0 {
@@ -913,6 +896,17 @@ impl SessionRow {
     /// User, of a coordinator's worker rows: "pls show yellow (working) dot for the workers that are running here in the sidebar". A worker row now draws the yellow working dot while its thread works (`worker_is_working`), and only that dot: its idle, done, white, grey, red and pink dots stay hidden. This replaces the "worker rows draw no dot" part (QA "none") of the 2026-12-04 decision; the rest of it stands. That decision: User: "the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar". On the dots page they picked: while a worker waits on something only the user can fix (an approval, a sign-in that stopped working, every account out of usage: what still notifies, `needs_user_only`) its coordinator's row draws the red dot (QB); computer tabs, Spaces and folded headers stop counting workers (QC), working ones included; the phone does the same (QD, apps/mobile/app src/contract/coordinatorTree.ts and grouping.ts), though it does not draw a worker's yellow working dot yet. It replaces the 2026-10-24 folded stack and the 2026-11-15 team dots (issue #618, Q3275) on coordinators; a lead's linked sessions are not workers and keep their stack. The red approval dot (CDXC:SessionStatus 2026-10-27) stays on every row that is not a worker. On the built page (2026-12-05, Q477) they dropped the coordinator's red dot while its red crew badge shows, since the badge already says a thread waits for approval; the dot stays for the other waits (sign-in, used-up accounts), which leave the badge orange or neutral. Of a coordinator idle for 56 minutes with a thread working, which drew no dot or a white one (2026-12-05): "this one should also show yellow dot not white one when it has workers working". So a coordinator's row draws the yellow working dot while it or any worker under it (any depth) works (`crew_working_dot`): it beats the coordinator's own idle, grey, white and done dots, while the red dot (its own, or a worker waiting on the user alone) and its own pink question still win, and a red crew badge keeps the row's own dot.
     pub fn is_worker(&self) -> bool {
         self.stays_under_coordinator()
+    }
+
+    /// The user started it themselves: not a coordinator's thread on any computer, and not a session
+    /// that an agent opened. Lists the user picks a chat from show only these.
+    ///
+    /// CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that workers aren't shown in "closed sessions" list or when searching for a session they need to be fully ignored since they aren't launched by the user themselves". On 2026-12-26: "Only top-level coordinators and sessions". So a coordinator is the user's own unless it stands under another one. `started_by_coordinator` says nothing about it: a handover starts the new top-level coordinator that way.
+    /// SEE-ALSO: server/src/coordinators/user_lists.rs (`ThreadSessions`, the same rule for the lists gxserver makes).
+    pub fn is_users_own(&self) -> bool {
+        !self.is_borrowed_thread()
+            && !self.stays_under_coordinator()
+            && (self.is_coordinator || !(self.started_by_coordinator || self.is_subworker))
     }
 
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
@@ -1175,6 +1169,8 @@ pub struct SessionRow {
     pub effective_tag: Option<String>,
     pub tag_presentation: Option<TagPresentation>,
     pub last_interaction_at: Option<String>,
+    /// When the user last wrote to it (gxserver's `lastUserMessageAt`).
+    pub last_user_message_at: Option<String>,
     pub session_note: Option<String>,
     pub favicon_data_url: Option<String>,
     pub has_composer_draft: bool,
@@ -1200,6 +1196,8 @@ pub struct SessionRow {
     /// `isMainCoordinator`): its row shows the quiet "Main" tag, and its menu offers no
     /// "Make main coordinator".
     pub is_main_coordinator: bool,
+    /// What this coordinator said last (`lastMessage`), and when if known; Gx Air's sidebar shows it.
+    pub last_message: Option<(String, Option<i64>)>,
     /// The coordinator this session is a thread of: on the same machine, or (for a thread a
     /// coordinator started on another computer) the coordinator's machine. A session linked to a
     /// lead (`lead_linked`) carries its lead here, so it nests the same way.
@@ -1337,6 +1335,13 @@ impl SessionRow {
             (&self.key, &self.coordinator_parent),
             (Some(key), Some(parent)) if key.machine != parent.machine
         )
+    }
+
+    /// When the user last wrote to it, in milliseconds.
+    pub fn user_wrote_ms(&self) -> Option<i64> {
+        self.last_user_message_at
+            .as_deref()
+            .and_then(super::text::parse_iso_ms)
     }
 
     /// The compact countdown a row draws instead of its relative time, at the host's clock.

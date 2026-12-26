@@ -44,13 +44,24 @@ fn is_thread_of(session: &Value, coordinator: &SessionKey) -> bool {
             && text("sessionId") == Some(coordinator.1.as_str()))
 }
 
-/// Whether `session` stands still with a red dot, or is a coordinator with work left under it: a
-/// thread, also one of a coordinator that is its thread, works, waits on the user, runs a
-/// background shell or stands still with a red dot.
+/// Whether an agent in the session `opener` opened `session` (server/src/agents/subworker_links/).
+fn is_subworker_of(session: &Value, opener: &SessionKey) -> bool {
+    let text = |key: &str| session.get(key).and_then(Value::as_str);
+    session.get("isSubworker").and_then(Value::as_bool) == Some(true)
+        && text("leadProjectId") == Some(opener.0.as_str())
+        && text("leadSessionId") == Some(opener.1.as_str())
+        && !(text("projectId") == Some(opener.0.as_str())
+            && text("sessionId") == Some(opener.1.as_str()))
+}
+
+/// Whether `session` stands still with a red dot, or has work left under it: a thread of its or a
+/// subworker it opened, or one under those, works, waits on the user, runs a background process or
+/// stands still with a red dot.
 ///
 /// SEE-ALSO: `has_busy_threads` in packages/gx-core/src/sidebar_actions/bulk.rs (the desktop's twin
-/// and why; the two must keep the same test). It stays out of `is_sleep_inactive_session`, which
-/// the cleanup of finished threads reads too (server/src/server/work_cleanup_threads.rs).
+/// and the user's decision; the two must keep the same test). It stays out of
+/// `is_sleep_inactive_session`, which the cleanup of finished threads reads too
+/// (server/src/server/work_cleanup_threads.rs).
 fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
     fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
         row.get(key).and_then(Value::as_str)
@@ -65,27 +76,28 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
         if present(row, "blockedSince") && text(row, "lifecycleState") != Some("stopped") {
             return true;
         }
-        if text(row, "coordinatorRole") != Some("coordinator") {
-            continue;
-        }
         let remote = row
             .get("coordinatorRemoteThreads")
             .and_then(Value::as_array);
         if remote
             .into_iter()
             .flatten()
-            .any(|thread| active(text(thread, "threadState")))
+            .any(|thread| flag(thread, "backgroundWork") || active(text(thread, "threadState")))
         {
             return true;
+        }
+        // Only these have rows under them, so the others never walk the list.
+        if text(row, "coordinatorRole") != Some("coordinator") && !flag(row, "isLead") {
+            continue;
         }
         let (Some(project_id), Some(session_id)) = (text(row, "projectId"), text(row, "sessionId"))
         else {
             continue;
         };
-        let coordinator = (project_id.to_string(), session_id.to_string());
+        let opener = (project_id.to_string(), session_id.to_string());
         for thread in sessions
             .iter()
-            .filter(|thread| is_thread_of(thread, &coordinator))
+            .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
         {
             let questions = thread.get("pendingQuestionCount").and_then(Value::as_u64);
             // Of the sleeping rows only a coordinator's still counts what waits on the user.

@@ -211,10 +211,18 @@ impl GhostexGpuiApp {
     /// the window shows Islands today's window keeps what it had: leaving Islands publishes again.
     pub(crate) fn gx_store_publish_workspace_focus(&mut self, cx: &mut gpui::Context<Self>) {
         if self.islands_on() {
+            self.islands_follow_project(cx);
             return;
         }
         if self.gx_store.focus_publish.publishing {
             self.gx_store.focus_publish.publish_again = true;
+            return;
+        }
+        let published = self.gx_store.focus_publish.published_focus.as_mut();
+        if self.gx_store.core.focus().focused_session.is_none()
+            && let Some(left) = published.and_then(|published| published.focused.take())
+            && self.gx_store_follow_moved_chat(&left, cx)
+        {
             return;
         }
         self.gx_store.focus_publish.publishing = true;
@@ -437,7 +445,10 @@ impl GhostexGpuiApp {
     /// CDXC:Automations 2026-07-08:
     /// Mirror macOS `focusQuickAutomationsProject`: selecting the synthetic quick-automations project activates the Quick group and focused overview row; Rust receives the Automate workarea through the active-project context post.
     pub(crate) fn gx_store_open_quick_automations(&mut self, cx: &mut gpui::Context<Self>) {
-        self.leave_islands_for_todays_window(cx);
+        if self.islands_on() {
+            self.show_takeover_page(crate::app::claude_web::TakeoverPage::AllAutomations, cx);
+            return;
+        }
         let stamp = self.gx_store.core.focus().local_stamp;
         self.gx_store.focus_publish.quick_automations_since = Some(stamp);
         self.gx_store_prune_untouched_drafts(cx);

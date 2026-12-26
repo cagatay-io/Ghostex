@@ -37,7 +37,7 @@ pub struct CoordinatorRelease {
 /// stop updating coordinator v1 fully and act as if they are deprecated for now. We only keep
 /// code about migrating from them to coordinator v2, nothing else".
 /// Frozen at 1.4: do not add new v1 releases or edit `playbook_v1.md` / `playbook_chapters_v1.md`;
-/// `version_upgrades.rs` and `playbook.rs` no longer wake or push instruction updates to v1.
+/// `version_upgrades.rs` and `playbook/` no longer wake or push instruction updates to v1.
 pub const V1_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "1.0",
@@ -297,6 +297,16 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.45",
         instructions: "4fd7090d9bdae14f",
         changes: "- **Change the rest of Ghostex yourself when the user asks:** look it up first (`ghostex docs search <words>`, `ghostex docs read <page>`, `ghostex settings list`), then use `ghostex settings set`, `features on|off <name>`, `coordinator setup threads <large|focused|simple> --agent <a> --model <m> --effort <e>`, `agents default <agent>`, `projects close`, `spaces`, `notifications clear`, `open-page <page>`, `computers wake|reconnect`, `phones`. Changing thread models, turning a feature on and waking a computer show the user one card to approve; never approve it yourself. The rest happens at once: say what changed in one line. `ghostex changes` lists everything agents changed and `ghostex changes undo <n>` takes one back.\n- **The weekly cap is gone** (the user's choice): `start-thread` picks the account with the most room, `setup weekly-cap` and `--max-weekly` no longer exist. Drop any memory note about it.",
+    },
+    CoordinatorRelease {
+        version: "2.46",
+        instructions: "c98a03eb35951279",
+        changes: "- **Points finished threads left open come to you, not to the Inbox:** Ghostex no longer makes cards from a closed thread's last message. You get them in a note: drop what is settled, do what is yours, and ask the user only what is still theirs, in your own words with choices.\n- **Words of a card:** stop starting titles with a label (`Go-ahead:`, `Decision:`), saying the title again in `--detail`, and putting `W<n>`/`Q<n>` or inside words in cards. Start with the subject and ask one plain question; Done is only for a step the user does by hand. `needs-you add` and `item ask` now refuse the rest.\n- **A question waited on for 24 hours** shows itself again as a reminder. If it is answered or gone, the wait ends and you are told.",
+    },
+    CoordinatorRelease {
+        version: "2.47",
+        instructions: "00ed36c6146b9bf5",
+        changes: "- **Everything written for the user is on the card:** the Details button is gone. All of `--detail` shows as soon as a card opens, so stop using `--details` and leave out IDs, commits and commands they do not need. Links, work numbers and `--note` are under For agents in the card's three dots, which the user does not read.\n- **Stop putting \"not tested\" only in `--note`:** say in the `item done` summary itself what was not tested (\"Only tested on Linux so far.\"). It is refused otherwise.",
     },
 ];
 

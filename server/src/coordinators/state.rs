@@ -2,6 +2,7 @@
 //! Threads panel and `ghostex coordinator status`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -263,7 +264,7 @@ pub fn classify_thread_session(
 /// True when a running thread waits only because its hooks left it in attention: no turn-complete
 /// or manual-unread source, no stored card, no question, no screen reading and no usage limit.
 /// That is the "waiting for someone to look at its screen" fallback (`waiting_report_prompt` in
-/// server/src/server/coordinator_runtime.rs), which `thread_needs_user_approval` counts as an
+/// server/src/server/coordinator_runtime/), which `thread_needs_user_approval` counts as an
 /// approval.
 pub fn waits_only_on_bare_attention(session: &Value) -> bool {
     rang_without_a_prompt(session)
@@ -723,7 +724,7 @@ fn visible(text: &str) -> String {
 }
 
 /// What the chat last read off a thread's screen that only a person can answer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadScreenWait {
     prompt: ThreadPrompt,
     /// Structured wait category for work items, the dock, and the Work panel.
@@ -1100,16 +1101,26 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
 
 /// CDXC:Coordinators 2026-10-06 WHY:
 /// Empryo has no hook for a question or an approval: the PreToolUse of the tool that asks leaves its hooks at working while its choice panel waits, so its thread never showed as waiting. The supervisor records what the chat's cached screen reading shows for every running thread each tick, and every surface (its reports, the Threads panel, `ghostex coordinator status`, the sidebar's crew count) classifies from that record. While hooks say working only a question or a permission prompt counts (Claude's own permission prompt moves its hooks to attention, so Claude and Codex threads read as before); any other blocking screen counts once hooks stop saying working. The record is rebuilt from the cache every tick, and the cache is re-read when the screen changes and after an answer, so an answered question leaves with the next tick.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`refresh_thread_screen_waits`), server/src/session_chat_empryo_question.rs (the panel reading).
+/// SEE-ALSO: server/src/server/coordinator_runtime/empryo.rs (`refresh_thread_screen_waits`), server/src/session_chat_empryo_question.rs (the panel reading).
 fn thread_screen_waits() -> &'static Mutex<HashMap<SessionKey, ThreadScreenWait>> {
     static WAITS: OnceLock<Mutex<HashMap<SessionKey, ThreadScreenWait>>> = OnceLock::new();
     WAITS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static THREAD_SCREEN_WAITS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when the supervisor's thread screen-wait table actually changes.
+pub fn thread_screen_waits_generation() -> u64 {
+    THREAD_SCREEN_WAITS_GEN.load(Ordering::Acquire)
+}
+
 /// Replaces every thread's screen wait with the supervisor's latest reading.
 pub fn replace_thread_screen_waits(waits: HashMap<SessionKey, ThreadScreenWait>) {
     if let Ok(mut current) = thread_screen_waits().lock() {
-        *current = waits;
+        if *current != waits {
+            *current = waits;
+            THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
+        }
     }
 }
 

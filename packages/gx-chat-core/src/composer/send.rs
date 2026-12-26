@@ -953,6 +953,23 @@ fn draw_agent_send(
     }
 }
 
+/// Draws the first message of a new chat that moves into a worktree, in the chat it leaves: the
+/// bubble it waited out its Unsend as, or a new one, in the words the agent will record. Taken back
+/// with [`undo_agent_send`].
+pub(crate) fn draw_moving_message(
+    state: &mut ChatState,
+    context: &ChatContext,
+    text: &str,
+    image_paths: &[String],
+) -> AgentSend {
+    let body = crate::composer::quote_pills::expand_quote_pills(
+        &crate::composer::review_comments::expand_held_pills(text),
+    );
+    let drawn = draw_agent_send(state, context, &body, image_paths);
+    state.core.request_publish();
+    drawn
+}
+
 /// `chat.send`'s gxserver call.
 fn agent_send_rpc(
     request_id: u64,
@@ -1020,7 +1037,7 @@ pub fn held_echo(state: &ChatState) -> Option<(String, String)> {
     }
     let pending_id = submission.pending_id.clone()?;
     let words = crate::composer::document::send_hold(state)
-        .unwrap_or_else(|| "Waiting for the agent to take messages again.".to_string());
+        .unwrap_or_else(|| "Sends when the agent is ready.".to_string());
     Some((pending_id, words))
 }
 
@@ -1221,7 +1238,7 @@ pub fn settle_request(
             // A failure time can fix goes again by itself, and one it cannot fix leaves the
             // message in the chat saying so (`composer/delivery.rs`). Only what neither covers (a
             // compact, a handoff, a Side chat) still gives its text back to the chat box.
-            if crate::composer::delivery::retry_later(state, context, message, code.as_deref()) {
+            if crate::composer::delivery::retry_later(state, context, code.as_deref()) {
                 // Nothing to do until its timer fires.
             } else if crate::composer::delivery::keep_unsent(
                 state,

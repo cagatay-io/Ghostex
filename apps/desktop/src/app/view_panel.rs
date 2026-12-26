@@ -1,8 +1,12 @@
 use gpui::Window;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::view_strip_order::ViewStripEntry;
-use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Workarea 2026-09-20 WHY:
@@ -81,12 +85,13 @@ impl GhostexGpuiApp {
     /// The header's view-panel toggle: close the panel when it is open, otherwise come back to this
     /// project's last tab, or open the picker when it has none.
     pub(crate) fn toggle_view_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        // Islands has no side panel: the window that has one comes back with it open.
+        if self.gx_air_keeps_out(cx) {
+            return;
+        }
+        // Flow has no side panel: its views are panes.
         if self.islands_on() {
-            self.leave_islands_for_todays_window(cx);
-            if self.view_panel_open() {
-                return;
-            }
+            self.islands_open_new_pane(cx);
+            return;
         }
         // While the panel is in its own window, the toggle goes there (app/side_panel_window/).
         if self.side_panel_popped_out() {
@@ -108,7 +113,13 @@ impl GhostexGpuiApp {
     /// Open the panel onto the picker. The picker takes shell focus so its single-letter shortcuts
     /// reach it rather than the terminal the user was typing in a moment ago.
     pub(crate) fn open_view_picker(&mut self, cx: &mut gpui::Context<Self>) {
-        self.leave_islands_for_todays_window(cx);
+        if self.gx_air_keeps_out(cx) {
+            return;
+        }
+        if self.islands_on() {
+            self.islands_open_new_pane(cx);
+            return;
+        }
         self.pending_project_view_restore = None;
         // Marked open before the mode change, so a panel that was expanded stays expanded on the
         // picker instead of being closed and reopened (`set_active_mode`).

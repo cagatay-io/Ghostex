@@ -8,9 +8,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 /// CDXC:Drafts 2026-09-10 DECISION:
 /// User: view switches must preserve unsent text with durable identities, acknowledged transfers, and independent recovery history.
@@ -891,7 +896,7 @@ impl GhostexGpuiApp {
         content: &str,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(view) = self.native_chat_view_for_shell_session(session_id) else {
             return false;
         };
         if !view.read(cx).composer_ready {
@@ -921,6 +926,9 @@ impl GhostexGpuiApp {
             .native_chat_view_for_shell_session(session_id)
             .filter(|view| view.read(cx).composer_ready);
         match view {
+            Some(view) if self.island_out_of_sight(session_id) => {
+                view.update(cx, |view, cx| view.append_prompt_without_focus(content, cx));
+            }
             Some(view) => view.update(cx, |view, cx| view.append_prompt(content, cx)),
             None => self.hold_for_session_chat_composer(session_id, content),
         }
@@ -950,7 +958,11 @@ impl GhostexGpuiApp {
             return;
         };
         if let Some(content) = self.pending_session_chat_composer_insert.remove(&key) {
-            view.update(cx, |view, cx| view.append_prompt(&content, cx));
+            let elsewhere = self.island_without_keyboard(session_id);
+            view.update(cx, |view, cx| match elsewhere {
+                true => view.append_prompt_without_focus(&content, cx),
+                false => view.append_prompt(&content, cx),
+            });
             self.help_chat_timing_tab_step(
                 session_id,
                 "draftInComposer",

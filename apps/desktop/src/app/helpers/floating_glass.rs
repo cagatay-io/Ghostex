@@ -36,6 +36,18 @@ pub(crate) fn floating_glass_backdrop(
     fill: Hsla,
     light: bool,
 ) -> Option<AnyElement> {
+    floating_glass_backdrop_over(None, radii, fill, light)
+}
+
+/// [`floating_glass_backdrop`] for a piece in a window of its own laid over the main one: `main` is
+/// the main window in this window's coordinates, so the artwork lines up with the one around it.
+/// `None` for a piece inside the window that paints the artwork.
+pub(crate) fn floating_glass_backdrop_over(
+    main: Option<gpui::Bounds<Pixels>>,
+    radii: Corners<Pixels>,
+    fill: Hsla,
+    light: bool,
+) -> Option<AnyElement> {
     let (frost, wash) = super::window_art_floating_frost()?;
     let tint = fill.opacity(if light {
         FLOATING_TINT_LIGHT
@@ -46,7 +58,47 @@ pub(crate) fn floating_glass_backdrop(
         radii,
         frost.image,
         vec![wash.opacity(frost.dim), tint],
+        main,
     ))
+}
+
+/// The backdrop of a menu in a small window of its own (the chat's menus and pickers): the first
+/// child of the card, over the card's own solid colour. In the app that window blurs what is behind
+/// it, so there is none.
+///
+/// CDXC:WebGpui 2026-12-25 DECISION:
+/// User picked, of a menu in the browser with the chat's words shining through it: "The same as in the app. The blurred picture on themes with a picture, a solid menu on the others." A page cannot blur what is under such a menu, so the menu paints the theme's blurred artwork itself, lined up with the page's ([`artwork_place`]), and without an artwork its card stays solid (`ChatAppearance::menu_surface`).
+pub(crate) fn popup_window_backdrop(
+    radii: Corners<Pixels>,
+    fill: Hsla,
+    light: bool,
+) -> Option<AnyElement> {
+    if cfg!(ghostex_web) {
+        floating_glass_backdrop(radii, fill, light)
+    } else {
+        None
+    }
+}
+
+/// Where the main window's artwork lies, in `window`'s own coordinates. In the app that is the
+/// window itself, unless the caller knows better (`main` in [`floating_glass_backdrop_over`]). In
+/// the browser every window is a canvas laid over the page, so it is the page around it.
+fn artwork_place(window: &Window, cx: &gpui::App) -> Bounds<Pixels> {
+    let own = Bounds {
+        origin: point(gpui::px(0.0), gpui::px(0.0)),
+        size: window.viewport_size(),
+    };
+    if !cfg!(ghostex_web) {
+        return own;
+    }
+    let Some(display) = window.display(cx) else {
+        return own;
+    };
+    let at = window.bounds().origin;
+    Bounds {
+        origin: point(-at.x, -at.y),
+        size: display.visible_bounds().size,
+    }
 }
 
 /// The frosted artwork, placed where the artwork itself is drawn in the window, under `layers`
@@ -55,14 +107,12 @@ fn frost_under(
     radii: Corners<Pixels>,
     image: std::sync::Arc<gpui::RenderImage>,
     layers: Vec<Hsla>,
+    main: Option<gpui::Bounds<Pixels>>,
 ) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
-            let whole = gpui::Bounds {
-                origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
-                size: window.viewport_size(),
-            };
+        move |bounds, _, window, cx| {
+            let whole = main.unwrap_or_else(|| artwork_place(window, cx));
             let placed = ObjectFit::Cover.get_bounds(whole, image.size(0));
             let _ = window.paint_image(bounds, placed, radii, image.clone(), 0, false);
             for layer in &layers {
@@ -112,7 +162,12 @@ pub(crate) fn live_page_glass_backdrop(radii: Corners<Pixels>, light: bool) -> O
     let (frost, _) = super::window_art_floating_frost()?;
     let column = super::workspace_column_background();
     let tint = live_page_art_tint(Rgba::from(column.opacity(1.0)), column.a, frost.dim, light);
-    Some(frost_under(radii, frost.image, vec![Hsla::from(tint)]))
+    Some(frost_under(
+        radii,
+        frost.image,
+        vec![Hsla::from(tint)],
+        None,
+    ))
 }
 
 /// The Live page background for a place inside a window that shows Live pages itself (Catch up): the
@@ -149,8 +204,22 @@ impl LivePageGlass {
         let picture = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                let _ =
+                // Where the picture does not reach (a window hanging off its screen, the first frame
+                // of a bigger window) or can't be drawn, the tint's own colour stands in: the tint
+                // alone would let what is behind the piece show through, sharp.
+                let solid = Rgba {
+                    a: 1.0,
+                    ..glass.tint
+                };
+                let covered = bounds.intersect(&glass.rect) == bounds;
+                if !covered {
+                    window.paint_quad(gpui::fill(bounds, solid).corner_radii(radii));
+                }
+                let painted =
                     window.paint_image(bounds, glass.rect, radii, glass.image.clone(), 0, false);
+                if painted.is_err() && covered {
+                    window.paint_quad(gpui::fill(bounds, solid).corner_radii(radii));
+                }
             },
         )
         .size_full();

@@ -63,7 +63,7 @@ pub(super) struct Waiting {
 }
 
 /// What waits on the user in a session, counted as its pink dot counts it
-/// (`pendingQuestionCount`): while it sleeps, only a coordinator's.
+/// (`pendingQuestionCount`): while it sleeps, only a coordinator's, and what only the user may allow.
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,11 +73,14 @@ pub(super) struct ForYou {
     /// A coordinator's open cards; never known of a session on a connected computer.
     pub(super) cards: usize,
     pub(super) needs_you: usize,
+    /// What agents ask Ghostex for and only the user may allow (owner_asks/), in any state; never
+    /// known of a session on a connected computer.
+    pub(super) approvals: usize,
 }
 
 impl ForYou {
     pub(super) fn total(self) -> usize {
-        self.questions + self.cards + self.needs_you
+        self.questions + self.cards + self.needs_you + self.approvals
     }
 
     /// "2 open questions, 1 card and 1 Needs you to-do"; empty when nothing waits.
@@ -86,10 +89,15 @@ impl ForYou {
             (self.questions, "open question"),
             (self.cards, "card"),
             (self.needs_you, "Needs you to-do"),
+            (self.approvals, "approval only you can give"),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
-        .map(|(count, one)| format!("{count} {one}{}", if count == 1 { "" } else { "s" }))
+        .map(|(count, one)| match (count, one.split_once(' ')) {
+            (1, _) => format!("1 {one}"),
+            (_, Some(("approval", rest))) => format!("{count} approvals {rest}"),
+            _ => format!("{count} {one}s"),
+        })
         .collect();
         match parts.as_slice() {
             [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
@@ -103,6 +111,7 @@ impl ForYou {
             ("openQuestions", self.questions),
             ("cards", self.cards),
             ("needsYou", self.needs_you),
+            ("approvals", self.approvals),
         ]
         .into_iter()
         .filter(|(_, count)| *count > 0)
@@ -384,6 +393,8 @@ fn list_sessions_in(
                 (row.for_you.questions, row.for_you.needs_you) =
                     crate::coordinators::sleeping_asks(session);
             }
+            row.for_you.approvals =
+                crate::owner_asks::count_in(&(row.project_id.clone(), row.session_id.clone()));
             bells.extend(attention::name_bell(session, &mut row.shown));
             Some(row)
         })
@@ -467,8 +478,8 @@ pub(super) fn session_info(
         VoiceState::Sleeping => ForYou::default(),
         _ => ForYou {
             questions,
-            cards: 0,
             needs_you,
+            ..Default::default()
         },
     };
     let shown = Shown {

@@ -122,6 +122,9 @@ pub(crate) enum DraftMoveStatus {
     Done {
         project_id: String,
         session_id: String,
+        /// The first message's row in the new session's queue, so the client that follows the move
+        /// knows the bubble it carries over from the row it finds there.
+        first_prompt_id: Option<String>,
     },
 }
 
@@ -133,7 +136,13 @@ impl DraftMoveStatus {
             Self::Done {
                 project_id,
                 session_id,
-            } => json!({ "status": "done", "projectId": project_id, "sessionId": session_id }),
+                first_prompt_id,
+            } => json!({
+                "status": "done",
+                "projectId": project_id,
+                "sessionId": session_id,
+                "firstPromptId": first_prompt_id,
+            }),
         }
     }
 }
@@ -236,6 +245,25 @@ impl DraftMoveRequest {
             .ok_or_else(|| {
                 DomainStateError::bad_request("start.mode must be newWorktree or existingWorktree.")
             })?;
+        Self::read_as(params, start, mode)
+    }
+
+    /// A start in the draft's own folder, whatever its mode says (a Cloud Box chat).
+    pub(crate) fn read_in_folder(
+        params: &Map<String, Value>,
+    ) -> std::result::Result<Self, DomainStateError> {
+        let start = params
+            .get("start")
+            .and_then(Value::as_object)
+            .ok_or_else(|| DomainStateError::bad_request("start must be an object."))?;
+        Self::read_as(params, start, DraftWorktreeMode::Folder)
+    }
+
+    fn read_as(
+        params: &Map<String, Value>,
+        start: &Map<String, Value>,
+        mode: DraftWorktreeMode,
+    ) -> std::result::Result<Self, DomainStateError> {
         let text = start
             .get("text")
             .and_then(Value::as_str)
@@ -367,11 +395,13 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
 /// is read against `targetProjectId` so clients can preview another project's branches and
 /// worktrees before moving the draft on Send.
 /// `from_user`: one of the user's own callers asked (`Principal::is_owner_device`), so the
-/// message is recorded as the user's own send (session_chat_send/sender_mark.rs).
+/// message is recorded as the user's own send (session_chat_send/sender_mark.rs). `users_own`: none of
+/// the agents that read the token file (`Principal::is_users_own_caller`).
 pub(crate) async fn draft_worktree(
     state: &AppState,
     params: &Map<String, Value>,
     from_user: bool,
+    users_own: bool,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let project_id = read_project_id(params)?;
     let session_id = read_session_id(params)?;
@@ -386,9 +416,6 @@ pub(crate) async fn draft_worktree(
         // no move on this gxserver knows about.
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
         let closed = finish_draft_move(state, &project_id, &session_id, moved);
-        if closed {
-            super::draft_cloud_box::forget_cloud_move(&project_id, &session_id);
-        }
         return Ok(json!({ "closed": closed }));
     }
     let starts_cloud_box = params
@@ -397,7 +424,7 @@ pub(crate) async fn draft_worktree(
         .and_then(Value::as_str)
         == Some(super::draft_cloud_box::MODE_CLOUD_BOX);
     if starts_cloud_box {
-        super::draft_cloud_box::start_cloud_box_move(state, params).await?;
+        super::draft_cloud_box::start_cloud_box_move(state, params, from_user, users_own).await?;
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }
     if params.get("start").is_some_and(Value::is_object) {
@@ -461,8 +488,7 @@ pub(crate) async fn draft_worktree(
 fn move_value(project_id: &str, session_id: &str) -> Value {
     read_move(project_id, session_id)
         .map(|status| {
-            let mut value =
-                super::draft_cloud_box::decorate_move(project_id, session_id, status.to_value());
+            let mut value = status.to_value();
             // The setup card's steps (draft_move_steps.rs); a Cloud Box start has none.
             if let (Some(steps), Some(object)) = (
                 super::draft_move_steps::steps_value(project_id, session_id),
@@ -502,7 +528,7 @@ pub(crate) fn end_cloud_box_move(project_id: &str, session_id: &str, status: Dra
     write_move(project_id, session_id, status);
 }
 
-/// Closes a Cloud Box draft whose session started on its box once the grace period passes, in
+/// Closes a Cloud Box draft whose chat started once the grace period passes, in
 /// case no client finishes it.
 pub(crate) async fn close_cloud_box_draft_later(
     state: &AppState,
@@ -516,9 +542,7 @@ pub(crate) async fn close_cloud_box_draft_later(
         session_id.to_string(),
     );
     let _ = tokio::task::spawn_blocking(move || {
-        if finish_draft_move(&state, &project_id, &session_id, false) {
-            super::draft_cloud_box::forget_cloud_move(&project_id, &session_id);
-        }
+        finish_draft_move(&state, &project_id, &session_id, false)
     })
     .await;
 }
@@ -718,10 +742,7 @@ fn start_draft_move(
     tokio::spawn(async move {
         let (project_id, session_id) = (request.project_id.clone(), request.session_id.clone());
         let status = match run_draft_move(&state, &request, &session, from_user).await {
-            Ok((new_project_id, new_session_id)) => DraftMoveStatus::Done {
-                project_id: new_project_id,
-                session_id: new_session_id,
-            },
+            Ok(moved) => moved.done(),
             Err(message) => {
                 log_worktree_session_failure(
                     &state,
@@ -781,12 +802,29 @@ pub(crate) struct MadeForMove {
     pub(crate) session_folder: Option<std::path::PathBuf>,
 }
 
+/// The session a move started.
+pub(crate) struct MovedSession {
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+    first_prompt_id: Option<String>,
+}
+
+impl MovedSession {
+    pub(crate) fn done(self) -> DraftMoveStatus {
+        DraftMoveStatus::Done {
+            project_id: self.project_id,
+            session_id: self.session_id,
+            first_prompt_id: self.first_prompt_id,
+        }
+    }
+}
+
 async fn run_draft_move(
     state: &AppState,
     request: &DraftMoveRequest,
     draft: &Value,
     from_user: bool,
-) -> std::result::Result<(String, String), String> {
+) -> std::result::Result<MovedSession, String> {
     let mut context_params = Map::new();
     context_params.insert("projectId".to_string(), json!(request.project_id));
     let context =
@@ -811,14 +849,17 @@ async fn run_draft_move(
             super::draft_move_steps::finish(project_id, session_id);
             // Before the move reads as done, so the new chat finds its ready line when it opens.
             if let Some(record) = super::draft_move_steps::ready_record(project_id, session_id) {
-                if let Err(error) =
-                    write_worktree_setup_record(state, &created.0, &created.1, record)
-                {
+                if let Err(error) = write_worktree_setup_record(
+                    state,
+                    &created.project_id,
+                    &created.session_id,
+                    record,
+                ) {
                     super::sessions::log_worktree_session_failure(
                         state,
                         "draftWorktree.setupRecordFailed",
-                        &created.0,
-                        &created.1,
+                        &created.project_id,
+                        &created.session_id,
                         &error.message,
                     );
                 }
@@ -1006,112 +1047,84 @@ async fn open_existing_for_move(
 }
 
 /// The draft's agent started in the worktree project, then the first message sent to it.
-async fn start_moved_session(
+pub(crate) async fn start_moved_session(
     state: &AppState,
     worktree_project: &Value,
     request: &DraftMoveRequest,
     draft: &Value,
     from_user: bool,
-) -> std::result::Result<(String, String), ProjectWorktreeOperationError> {
+) -> std::result::Result<MovedSession, ProjectWorktreeOperationError> {
     let blocking_state = state.clone();
     let project = worktree_project.clone();
     let draft = draft.clone();
     let text = request.text.clone();
-    let (project_id, session_id, model_queued) = tokio::task::spawn_blocking(move || {
-        create_and_start_moved_session(&blocking_state, &project, &draft, &text)
+    let images = request.image_paths.clone();
+    let moved = tokio::task::spawn_blocking(move || {
+        create_and_start_moved_session(&blocking_state, &project, &draft, &text, &images, from_user)
     })
     .await
     .map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("Worktree session task failed: {error}"),
     })??;
-    if model_queued {
-        // The first message and its images must follow the startup model through the same queue.
-        let params = Map::from_iter([
-            ("projectId".into(), json!(project_id)),
-            ("sessionId".into(), json!(session_id)),
-            ("text".into(), json!(request.text)),
-            ("imagePaths".into(), json!(request.image_paths)),
-            ("startupSend".into(), json!(true)),
-        ]);
-        if from_user {
-            crate::session_chat_send::sender_mark::note_user_send(
-                &state.paths,
-                &project_id,
-                &session_id,
-                &request.text,
-            );
-        }
-        match crate::session_chat_queue::handle_session_chat_queue_endpoint(
-            &state.paths,
-            state.metadata.server_id.as_str(),
-            "/api/queueSessionChatPrompt",
-            &params,
-        ) {
-            Ok(_) => crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                state,
-                &project_id,
-                &session_id,
-            ),
-            Err(error) => log_worktree_session_failure(
-                state,
-                "draftWorktreeFirstMessageFailed",
-                &project_id,
-                &session_id,
-                &error.message,
-            ),
-        }
-        return Ok((project_id, session_id));
-    }
-    let created = (project_id.clone(), session_id.clone());
-    let (state, text, images) = (
-        state.clone(),
-        request.text.clone(),
-        request.image_paths.clone(),
+    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+        state,
+        &moved.project_id,
+        &moved.session_id,
     );
-    tokio::spawn(async move {
-        crate::session_chat_composer::wait_for_session_chat_composer_by_ids(
+    Ok(moved)
+}
+
+/*
+CDXC:Worktrees 2026-12-26 WHY:
+The user's first message used to be typed straight into the moved chat's agent after a wait for its
+input box, so until the agent recorded it, about 8 seconds later, the new chat had no trace of it and
+showed the empty "What should we build" page. It is now a startup send in the new session's
+queue before the move reads as done, as the first message of any new chat is, so every client draws
+it from the moment the chat opens, the queue hands it over as soon as the agent takes input, and it
+survives a gxserver restart. A message the queue refuses (a picture that can't be kept) fails the
+move, so it goes back to the chat box instead of being lost.
+SEE-ALSO: packages/gx-chat-core/src/menus/draft_worktree.rs (its bubble in the chat it left).
+*/
+/// Puts the first message in the moved session's queue and answers its row's id.
+fn queue_first_message(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    images: &[String],
+    from_user: bool,
+) -> std::result::Result<Option<String>, DomainStateError> {
+    // The user's own first message: its pills and Boosts go with it as from the chat box
+    // (session_chat_queue_runtime/send.rs `users_own_words`).
+    if from_user {
+        crate::session_chat_send::sender_mark::note_user_send(
             &state.paths,
-            state.metadata.server_id.as_str(),
-            &project_id,
-            &session_id,
-            crate::session_chat_composer::SessionChatComposerWaitPolicy {
-                settle_ms: 0,
-                timeout_ms: crate::server::GXSERVER_PROVIDER_COMPOSER_WAIT_TIMEOUT_MS,
-                unknown_hold_ms: GXSERVER_WORKTREE_SESSION_FIRST_PROMPT_READY_DELAY_MS,
-            },
-        )
-        .await;
-        // The user's own first message: its pills and Boosts go with it as from the chat box
-        // (session_chat_queue_runtime/send.rs `users_own_words`).
-        if from_user {
-            crate::session_chat_send::sender_mark::note_user_send(
-                &state.paths,
-                &project_id,
-                &session_id,
-                &text,
-            );
-        }
-        if let Err(error) = crate::session_chat_queue_runtime::send_session_chat_message_internal(
-            &state,
-            &project_id,
-            &session_id,
-            &text,
-            &images,
-            crate::session_chat_queue_runtime::SessionChatMessageSource::Composer,
-        )
-        .await
-        {
-            log_worktree_session_failure(
-                &state,
-                "draftWorktreeFirstMessageFailed",
-                &project_id,
-                &session_id,
-                &error.message,
-            );
-        }
-    });
-    Ok(created)
+            project_id,
+            session_id,
+            text,
+        );
+    }
+    let params = Map::from_iter([
+        ("projectId".into(), json!(project_id)),
+        ("sessionId".into(), json!(session_id)),
+        ("text".into(), json!(text)),
+        ("imagePaths".into(), json!(images)),
+        ("startupSend".into(), json!(true)),
+    ]);
+    crate::session_chat_queue::handle_session_chat_queue_endpoint(
+        &state.paths,
+        state.metadata.server_id.as_str(),
+        "/api/queueSessionChatPrompt",
+        &params,
+    )
+    .map(|queued| {
+        queued
+            .value
+            .pointer("/prompt/id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
 }
 
 /// The ordinary create path (the same `create_session`, identity pass and provider start
@@ -1121,7 +1134,9 @@ fn create_and_start_moved_session(
     worktree_project: &Value,
     draft: &Value,
     text: &str,
-) -> std::result::Result<(String, String, bool), ProjectWorktreeOperationError> {
+    images: &[String],
+    from_user: bool,
+) -> std::result::Result<MovedSession, ProjectWorktreeOperationError> {
     let db = open_repository(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let project_id = value_text(worktree_project, "projectId")?;
@@ -1166,13 +1181,7 @@ fn create_and_start_moved_session(
         ),
     };
     let lifecycle = lifecycle_params(&project_id, &session_id);
-    if let Err(error) = dispatch_zmx_lifecycle_endpoint(
-        &repository,
-        "/api/startSessionProvider",
-        &lifecycle,
-        &zmx_context,
-        &agent_settings,
-    ) {
+    let take_back = || {
         let _ = dispatch_zmx_lifecycle_endpoint(
             &repository,
             "/api/killSession",
@@ -1181,12 +1190,33 @@ fn create_and_start_moved_session(
             &agent_settings,
         );
         let _ = repository.remove_session(&lifecycle);
+    };
+    if let Err(error) = dispatch_zmx_lifecycle_endpoint(
+        &repository,
+        "/api/startSessionProvider",
+        &lifecycle,
+        &zmx_context,
+        &agent_settings,
+    ) {
+        take_back();
         return Err(worktree_session_zmx_error(error).into());
     }
-    let model_queued =
-        crate::session_chat_opencode::queue_start_model(&db, worktree_project, &session);
+    // The first message follows the startup model through the same queue.
+    crate::session_chat_opencode::queue_start_model(&db, worktree_project, &session);
+    let first_prompt_id =
+        match queue_first_message(state, &project_id, &session_id, text, images, from_user) {
+            Ok(prompt_id) => prompt_id,
+            Err(error) => {
+                take_back();
+                return Err(error.into());
+            }
+        };
     let _ = schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id);
-    Ok((project_id, session_id, model_queued))
+    Ok(MovedSession {
+        project_id,
+        session_id,
+        first_prompt_id,
+    })
 }
 
 /// Takes back what a failed move made: the project it registered, then the checkout and the
@@ -1283,7 +1313,14 @@ pub(crate) async fn handle_draft_worktree_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    match draft_worktree(state, &params, caller.is_owner_device()).await {
+    match draft_worktree(
+        state,
+        &params,
+        caller.is_owner_device(),
+        caller.is_users_own_caller(),
+    )
+    .await
+    {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -1382,11 +1419,17 @@ mod tests {
             DraftMoveStatus::Done {
                 project_id: "P2".to_string(),
                 session_id: "S2".to_string(),
+                first_prompt_id: Some("Q2".to_string()),
             },
         );
         assert_eq!(
             move_value(project, session),
-            json!({ "status": "done", "projectId": "P2", "sessionId": "S2" })
+            json!({
+                "status": "done",
+                "projectId": "P2",
+                "sessionId": "S2",
+                "firstPromptId": "Q2",
+            })
         );
     }
 }

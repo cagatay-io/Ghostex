@@ -183,7 +183,6 @@ impl IslandsStage {
                     .child(self.nothing_open()),
             );
         }
-        strip = strip.children(self.empty_lanes(&frame));
         if let Some((slot, shown)) = frame.slot {
             strip = strip.child(self.slot(slot, shown));
         }
@@ -221,7 +220,7 @@ impl IslandsStage {
                     .border_color(ink.opacity(0.75)),
             );
         }
-        strip = strip.children(self.lane_names(&frame, window, cx));
+        strip = strip.children(self.lane_names(&frame, window));
         if let Some(ghost) = &frame.ghost {
             strip = strip.child(self.ghost(ghost, window));
         }
@@ -308,7 +307,7 @@ impl IslandsStage {
         let bar_picture = (scale != 1.0 && turned < 1.0)
             .then(|| {
                 let whole = size(px(content.w), px(HEADER_H));
-                let look = self.bar_look(tile);
+                let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
                     self.bar(bar, content.w, tile, window, cx)
@@ -342,7 +341,7 @@ impl IslandsStage {
             // in the overview it is drawn small enough to fit under the bar. A page stands there
             // too, but keeps the island's width: beside its own colour a strip left over would show.
             if !body.stands_on_its_end() {
-                if scale != 1.0 && !body.is_page() {
+                if scale != 1.0 && !body.is_page(cx) {
                     scale = scale.min((rect.h - bar_height).max(0.0) / h.max(1.0));
                 }
                 place = Rect::new(x, bar_height, w * scale, h * scale);

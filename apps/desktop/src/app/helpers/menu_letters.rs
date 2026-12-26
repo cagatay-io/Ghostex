@@ -5,6 +5,8 @@
 //! answers. GPUI on X11 reports a key held down as fresh presses (`is_held` is always false there),
 //! so a letter that also answered would close or delete by being held for half a second.
 
+use std::cell::Cell;
+
 use ghostex_gx_core::menu_letters::{MenuLetter, pressed_letter};
 use gpui::{
     App, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
@@ -19,7 +21,12 @@ pub(crate) fn menu_row_key(
     hotkey
         .filter(|hotkey| !hotkey.is_empty())
         .map(|hotkey| hotkey.to_owned().into())
-        .or_else(|| letter.map(|letter| letter.letter.to_ascii_uppercase().to_string().into()))
+        .or_else(|| letter.map(|letter| menu_letter_label(letter).into()))
+}
+
+/// A row's letter as a capital, drawn like its hotkey would be.
+fn menu_letter_label(letter: MenuLetter) -> String {
+    crate::hotkey_label::key_cap_label(&letter.letter.to_ascii_uppercase().to_string())
 }
 
 /// The size of the text in the key column, before the menu's scale.
@@ -61,6 +68,18 @@ pub(crate) fn types_a_character(keystroke: &Keystroke) -> bool {
         && (keystroke.key == "space" || keystroke.key.chars().count() == 1)
 }
 
+thread_local! {
+    /// The key being handled comes again, to the island of the strip that gets the keyboard for it
+    /// (element/page_keys.rs).
+    pub(crate) static KEY_COMES_AGAIN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// GPUI asks every interceptor also about a key that one of them stopped: one that acts on letters
+/// leaves this one alone, for it comes again.
+pub(crate) fn key_comes_again() -> bool {
+    KEY_COMES_AGAIN.with(Cell::get)
+}
+
 /// The letter a key press picks a menu row with. A key still held down picks nothing more.
 pub(crate) fn picked_menu_letter(event: &KeyDownEvent) -> Option<char> {
     (!event.is_held && types_a_character(&event.keystroke))
@@ -82,7 +101,9 @@ pub(crate) fn menu_letter_reader(
             window.use_keyed_state(id, cx, |window, cx| {
                 let here = window.window_handle();
                 cx.intercept_keystrokes(move |event, window, cx| {
-                    if Window::window_handle(window) != here || !types_a_character(&event.keystroke)
+                    if Window::window_handle(window) != here
+                        || !types_a_character(&event.keystroke)
+                        || key_comes_again()
                     {
                         return;
                     }

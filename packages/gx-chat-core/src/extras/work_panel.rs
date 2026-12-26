@@ -16,7 +16,7 @@
 //! and whether it holds it up; a row in Moving says who is on it, its steps and how many things
 //! it asks of the user. Chores never show (Q2094). Rows keep the board's group ids (`hold` is
 //! Waiting, `done` Finished) so the renderers' glyphs and colours carry over.
-//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board.rs (the wording, folds and menus),
+//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board/ (the wording, folds and menus),
 //! packages/gx-chat-core/src/extras/work_cards/cards.rs (the same items as cards in the chat).
 
 use ghostex_gx_protocol::snooze;
@@ -36,7 +36,7 @@ pub const INBOX_FULL_NAME: &str = "Session Inbox";
 /// An Inbox row (`work_cards::dock`'s `rows`) the Work panel lists too: a work item's ask, an item
 /// waiting on the user, a blocked item. While the panel is docked beside the chat the Inbox leaves
 /// these to it, and Catch up and the Inbox's keys skip them (CDXC:Coordinators 2026-12-09 in
-/// apps/desktop/src/app/native_chat/work_cards.rs `render_work_dock`). A to-do is an `ask` row too,
+/// apps/desktop/src/app/native_chat/work_cards/dock.rs `render_work_dock`). A to-do is an `ask` row too,
 /// marked `needsYou`; the panel never lists it.
 pub fn lists_inbox_row(row: &Value) -> bool {
     match row.get("kind").and_then(Value::as_str) {
@@ -246,16 +246,6 @@ fn item_chips(
             }));
         }
     }
-    // Q634 Option A: 24h unanswered question wait promoted into Pings.
-    let escalated = text(item, "escalatedAsk");
-    if status == "needs" && !escalated.is_empty() {
-        chips.push(json!({
-            "kind": "waitTarget",
-            "label": format!("{escalated} · 24h+"),
-            "tone": "",
-            "title": format!("Waiting on your pick on question {escalated} for over 24 hours"),
-        }));
-    }
     // Q636 Option A (compact card): earlier-ask note & linked request progress pills.
     let asked_before = text(item, "askedBefore");
     if !asked_before.is_empty() && !matches!(status, "finished" | "dropped") {
@@ -350,10 +340,6 @@ fn item_row(
             line = crate::extras::work_cards::strip_waiting_prefix_cap(&line);
         }
     }
-    let escalated_ask = text(item, "escalatedAsk");
-    if status == "needs" && !escalated_ask.is_empty() {
-        line = format!("Waiting on your pick on question {escalated_ask} for over 24 hours.");
-    }
     let landed_line = if status == "finished" {
         format_landed_line(item)
     } else {
@@ -411,7 +397,6 @@ fn item_row(
         "parent",
         "parentTitle",
         "children",
-        "escalatedAsk",
         "landed",
         "awaitingRebuild",
     ] {
@@ -486,13 +471,15 @@ fn item_row(
 }
 
 /// An open ask's row: what the user is asked, under the work it belongs to, with its answers (or
-/// Done for a task). Its key is its chat card's, so an answer given in either place locks both.
+/// Done for a step). Its key is its chat card's, so an answer given in either place locks both.
 fn ask_row(items: &[&Value], item: &Value, ask: &Value, is_snoozed: bool) -> Value {
     let reference = text(item, "ref");
     let tag = text(ask, "tag");
     let holds = ask["holds"] == true;
     let answers = match ask["answers"].as_array() {
         Some(answers) if !answers.is_empty() => Value::Array(answers.clone()),
+        // Answered in words: only Reply (`asks_a_question`).
+        _ if crate::extras::work_cards::asks_a_question(text(ask, "text")) => json!([]),
         _ => json!([{ "label": "Done", "recommended": false }]),
     };
     let mut detail = text(item, "title").to_string();

@@ -8,6 +8,8 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
+mod air;
+#[cfg(not(ghostex_web))]
 mod approved_pairs;
 #[cfg(not(ghostex_web))]
 mod computer_use;
@@ -15,13 +17,29 @@ mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+#[cfg(not(ghostex_web))]
+pub(crate) mod main_card;
 mod menu;
 #[cfg(not(ghostex_web))]
 mod mesh;
 #[cfg(not(ghostex_web))]
+mod mesh_answer;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_asked;
+#[cfg(not(ghostex_web))]
 mod mesh_card;
 #[cfg(not(ghostex_web))]
 mod mesh_dialog;
+#[cfg(not(ghostex_web))]
+mod mesh_easy;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_join;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_phones;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_saved;
+#[cfg(not(ghostex_web))]
+pub(crate) mod phone_check;
 mod picker;
 mod removal;
 mod selected;
@@ -46,6 +64,8 @@ pub(crate) struct Checks {
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,
+    /// The pages of Gx Air's simple settings show (settings_modal/air/).
+    pub(crate) air: bool,
     generation: u64,
     displayed_generation: u64,
     busy: bool,
@@ -394,6 +414,10 @@ impl GhostexGpuiApp {
         }
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
+        }
+        #[cfg(not(ghostex_web))]
+        if self.native_sidebar.checks.air {
+            return self.air_computers(window, cx);
         }
         let checks = &mut self.native_sidebar.checks;
         let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);

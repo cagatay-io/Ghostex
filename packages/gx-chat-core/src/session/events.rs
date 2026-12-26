@@ -73,12 +73,7 @@ fn kept_sends_changed(state: &ChatState) -> bool {
     if state.pending.sends.is_empty() {
         return !state.messages.persisted_send_ids.is_empty();
     }
-    let mut kept = state
-        .pending
-        .sends
-        .iter()
-        .filter(|send| crate::session::persistence::keeps(send))
-        .map(|send| &send.id);
+    let mut kept = crate::session::persistence::sends_to_keep(state).map(|send| &send.id);
     let mut written = state.messages.persisted_send_ids.iter();
     loop {
         match (kept.next(), written.next()) {
@@ -518,7 +513,19 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             rebuilt = whole;
             &rebuilt
         }
-        crate::session::thread_patch::Resolved::Lost => return resubscribe(state, context),
+        crate::session::thread_patch::Resolved::Lost => {
+            if state.session.coordinator_threads_resync_in_flight {
+                return Vec::new();
+            }
+            // Re-subscribe on the socket (`Effect::Reconnect` -> fresh `subscribeSessionChat`
+            // without `resume`) so gxserver sends an authoritative snapshot with the full
+            // `coordinatorThreads` list and resets its per-socket patch base. Guard against
+            // queued in-flight patched frames triggering a reconnect/resubscribe storm.
+            state.session.coordinator_threads_resync_in_flight = true;
+            let mut effects = vec![Effect::Reconnect];
+            effects.extend(resubscribe(state, context));
+            return effects;
+        }
     };
     // CDXC:SessionChat 2026-09-22 WHY:
     // An authoritative frame behind the one already accepted, on the same daemon generation, is a

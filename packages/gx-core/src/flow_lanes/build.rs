@@ -34,6 +34,8 @@ struct LaneBuild {
     chats: Vec<FlowChat>,
     /// It is this chat's own.
     own: Option<String>,
+    /// The sidebar lists a project of it.
+    listed: bool,
 }
 
 /// Works out the list.
@@ -51,10 +53,10 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         let copy = FlowCopy {
             server_id: project.server_id.clone(),
             project_id: project.project_id.clone(),
-            out_of_reach: project.out_of_reach,
         };
         if let Some((lane, at)) = lane_of_key.get(key) {
             let known = &mut lanes[*lane];
+            known.listed |= !project.hidden;
             known.projects[*at].copies.push(copy);
             if known.space.is_none() {
                 known.space.clone_from(&project.space);
@@ -78,6 +80,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         if founder {
             build.order = order;
         }
+        build.listed |= !project.hidden;
         if founder && project.space.is_some() || build.space.is_none() {
             build.space.clone_from(&project.space);
         }
@@ -259,12 +262,14 @@ impl LaneBuild {
             coordinator: None,
             chats: Vec::new(),
             own: None,
+            listed: false,
         }
     }
 
     fn finish(self, document: &FlowDocument, picked: Option<&str>, placed: bool) -> FlowLane {
         let named = document.text(NAME, &self.id);
         let founder = founder_of(&self.id);
+        let is_listed = self.listed || self.projects.is_empty();
         // The lane keeps its project's name while that project is away (its computer offline).
         let name = named
             .map(str::to_string)
@@ -300,7 +305,7 @@ impl LaneBuild {
             counts,
             last_used_ms,
             placed,
-            hidden: document.get(HIDDEN, &self.id).is_some(),
+            hidden: document.get(HIDDEN, &self.id).is_some() || !is_listed,
             id: self.id,
         }
     }

@@ -54,7 +54,7 @@ pub(super) struct ChatPillBounds {
     subagents: Rc<Cell<Bounds<Pixels>>>,
     background: Rc<Cell<Bounds<Pixels>>>,
     side_chats: Rc<Cell<Bounds<Pixels>>>,
-    /// The Board pill (coordinator_board.rs), which its floating card opens against.
+    /// The Board pill (coordinator_board/), which its floating card opens against.
     board: Rc<Cell<Bounds<Pixels>>>,
     /// The Resources pill, which the question list (questions_list.rs) opens against.
     resources: Rc<Cell<Bounds<Pixels>>>,
@@ -193,7 +193,7 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
         return super::minimized_pages::PAGE_ICON;
     }
     match id {
-        CONTROL_PANEL => "titlebar/coordinator-crown.svg",
+        CONTROL_PANEL => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         "threads" => "titlebar/users-group.svg",
         super::coordinator_board::BOARD_MENU => "titlebar/layout-board-split.svg",
         ghostex_gx_chat_core::extras::coordinator_board::BLOCKED_PILL => {
@@ -371,7 +371,7 @@ impl NativeChatView {
     /// User: "for questions if there's 2 or more questions i want to go between showing ? and showing the number pls (every x seconds)". With two or more unanswered questions the pill shows the ? for 2 s, then the count for 2 s, and so on (`countSwapMs` in packages/gx-chat-core/visual/scroll-bottom.json); with one it stays a ?. The swap is a plain cut, not a crossfade, because a GPUI fade redraws the whole chat for every frame of it. One timer per chat drives it (question_ping.rs), dropped when fewer than two wait, and the pill's fixed width keeps the row still. The phone does the same in ChatPills.tsx.
     ///
     /// CDXC:SessionChat 2026-10-28 DECISION:
-    /// User: "let's not show the ? pill here unless there's an unanswered question (that i didn't set to 'for later')". The pill shows only while a question form or page is unanswered and not put off For later (`openQuestions.count`); answered, withdrawn and For later ones are reached from the Resources pill (questions_list.rs). A click steps only through the waiting ones. The user's words are on gx-chat-core's questions/open_questions.rs. Supersedes the 2026-10-27 pill that stayed while the chat had any question.
+    /// User: "let's not show the ? pill here unless there's an unanswered question (that i didn't set to 'for later')". The pill shows only while a question form or page is unanswered and not put off For later (`openQuestions.count`); answered, withdrawn and For later ones are reached from the Resources pill (questions_list.rs). A click steps only through the waiting ones. The user's words are on gx-chat-core's questions/open_questions/. Supersedes the 2026-10-27 pill that stayed while the chat had any question.
     pub(super) fn previous_question_icon_pill(
         &self,
         p: &ChatAppearance,
@@ -729,7 +729,14 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(amber),
                 )
-                .child(text(pill, "label"))
+                .children(self.band_label(
+                    super::pills_strip::SQUEEZE_CHIPS,
+                    &text(pill, "label"),
+                    gpui::FontWeight::NORMAL,
+                    13.0,
+                    p,
+                    cx,
+                ))
                 .child(
                     div()
                         .id("chat-pill-coordinator-quality-x")
@@ -798,9 +805,7 @@ impl NativeChatView {
         match at {
             Some(at) => self.show_chat_menu_at(rows, at, AUTOPILOT_MENU_WIDTH, window, cx),
             None => {
-                let (anchor, side) = self
-                    .pills_strip
-                    .menu_anchor(self.pill_bounds.cell(id).get());
+                let (anchor, side) = self.pill_menu_anchor(self.pill_bounds.cell(id).get());
                 self.menu_side = Some(side);
                 self.show_chat_menu(rows, anchor, AUTOPILOT_MENU_WIDTH, window, cx);
             }
@@ -825,7 +830,7 @@ impl NativeChatView {
         };
         // Upward from the chat box's top edge, lined up with the pill (`PillsStripCells::menu_anchor`
         // has the user's words).
-        let (mut trigger, side) = self.pills_strip.menu_anchor(pill);
+        let (mut trigger, side) = self.pill_menu_anchor(pill);
         // The work items list opens from the dock's header, so it stands above the dock rather
         // than over the button that opened it.
         if id == super::coordinator_board::BOARD_MENU

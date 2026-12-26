@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 
+use crate::app::core::*;
+use crate::app::extensions::types::*;
 use crate::app::helpers::{
     gpui_background_command, gpui_bundled_ghostex_cli_resource_dir, gpui_gxserver_rpc_result,
 };
-use crate::*;
+use crate::cef;
+use crate::prelude::*;
 
 use super::{
     GpuiExtensionBridgeResponder, GpuiExtensionCloseHandler, GpuiExtensionPermission,
@@ -248,13 +251,13 @@ impl GhostexGpuiApp {
                 responder,
                 cx,
             ),
-            "cli" => self.run_extension_cli(request, responder, cx),
+            "cli" => {
+                let cwd = self.extension_page_directory(&surface_context);
+                self.run_extension_cli(request, cwd, responder, cx);
+            }
             "exec" => run_extension_exec(
                 request,
-                crate::app::helpers::gpui_active_local_project_directory(
-                    self.latest_sidebar_project_snapshot.as_ref(),
-                )
-                .map(Path::to_path_buf),
+                self.extension_page_directory(&surface_context),
                 responder,
                 cx,
             ),
@@ -319,9 +322,15 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    fn extension_page_directory(&self, surface: &GpuiExtensionSurfaceContext) -> Option<PathBuf> {
+        let project = self.extension_page_project(surface);
+        crate::app::helpers::gpui_active_local_project_directory(project).map(Path::to_path_buf)
+    }
+
     fn run_extension_cli(
         &mut self,
         request: ExtensionBridgeRequest,
+        cwd: Option<PathBuf>,
         responder: GpuiExtensionBridgeResponder,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -354,10 +363,6 @@ impl GhostexGpuiApp {
             return;
         };
         let request_id = request.request_id;
-        let cwd = crate::app::helpers::gpui_active_local_project_directory(
-            self.latest_sidebar_project_snapshot.as_ref(),
-        )
-        .map(Path::to_path_buf);
         let background = cx.background_executor().clone();
         cx.spawn(async move |_this, _cx| {
             let result = background

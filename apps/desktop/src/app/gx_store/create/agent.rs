@@ -192,7 +192,9 @@ impl GhostexGpuiApp {
         };
         let agent_id = agent_id.to_string();
         let group_id = message.get("groupId").and_then(Value::as_str);
-        self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
+        if message.get("standsIn").and_then(Value::as_bool) != Some(true) {
+            self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
+        }
         let account_id = message.get("accountId").and_then(Value::as_str);
         let run_location = message
             .get("runLocation")
@@ -749,8 +751,6 @@ impl GhostexGpuiApp {
         if let Some(draft) = first_input_draft.filter(|draft| !draft.trim().is_empty()) {
             params["runtimeSettings"]["firstUserInputDraft"] = json!(draft);
         }
-        #[cfg(not(ghostex_web))]
-        self.gx_store_flow_made_in(pending.as_ref(), &mut params);
         let preferred_interface = if is_agentbox_run_location(run_location) {
             "terminal".to_string()
         } else {
@@ -963,8 +963,6 @@ impl GhostexGpuiApp {
         if let Some(draft) = first_input_draft.filter(|draft| !draft.trim().is_empty()) {
             params["runtimeSettings"]["firstUserInputDraft"] = json!(draft);
         }
-        #[cfg(not(ghostex_web))]
-        self.gx_store_flow_made_in(pending.as_ref(), &mut params);
         let chat = !is_agentbox_run_location(run_location)
             && self.gx_store_preferred_interface(&normalized) == "chat";
         let track_untouched = chat

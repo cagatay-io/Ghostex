@@ -10,9 +10,24 @@
 use gpui::Focusable as _;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::os_cli::keyboard_router::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::shell_focus_state::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     /// Move shell focus and hand the keyboard to whatever occupies the target on the next render.
@@ -366,7 +381,11 @@ impl GhostexGpuiApp {
     }
 
     /// Whether a GPUI text field of the main window's own chrome holds the keyboard.
-    fn main_window_text_field_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(crate) fn main_window_text_field_owns_focus(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
         self.native_sidebar_input_owns_focus(window, cx)
             || self.islands_field_focused(window, cx)
             || self.terminal_search_input_owns_keyboard_focus(window, cx)
@@ -575,13 +594,18 @@ impl GhostexGpuiApp {
                 // terminal surface sync releases a Ghostty first responder in the same pass,
                 // because shell focus no longer names an Agents pane.
                 self.reclaim_gpui_root_for_chrome_input_focus();
-                if let Some(inbox) = self.islands_inbox_focus(cx) {
+                if let Some(inbox) = self.islands_cover_focus(cx) {
                     window.focus(&inbox, cx);
                 }
             }
             ShellKeyboardOwner::Nothing => {
                 self.pending_keyboard_handoff = None;
                 if self.islands_on() {
+                    // A press on a text box of a view focuses the box and the island; the box keeps
+                    // the keyboard.
+                    if self.island_view_holds_keyboard(window, cx) {
+                        return;
+                    }
                     // The chat that had it is still there, but not focused any more.
                     self.park_keyboard_on_root_for_loading_chat(window, cx);
                 } else {

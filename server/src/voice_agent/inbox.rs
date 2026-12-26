@@ -1,10 +1,11 @@
-//! What waits on the user in a session beyond what its chat shows: a coordinator's open cards and
-//! the session's Needs you to-dos, for `get_pending_prompt` and a call's briefing.
+//! What waits on the user in a session beyond what its chat shows: a coordinator's open cards,
+//! the session's Needs you to-dos and what only the user may allow (owner_asks/), for `get_pending_prompt` and a call's briefing.
 //!
 //! CDXC:VoiceMode 2026-12-23 WHY: `get_pending_prompt` read only the chat and said nothing waits while cards were open in the Inbox. They are read out but never answered by voice, since a misheard "go" would authorize work, so every answer sends the user to the app. Their words go to the provider only when the user asks: a call's briefing carries the counts, and with questions left out of the read-out they never go.
 
 use std::sync::Arc;
 
+use ghostex_gx_protocol::approval::SensitiveAction;
 use serde_json::{json, Value};
 
 use super::question_forms::short;
@@ -24,9 +25,9 @@ pub(super) async fn waiting(
     texts: bool,
 ) -> Option<Value> {
     let mut value = json!({ "counts": session.for_you.to_value()? });
-    let mut note = "Cards and Needs you to-dos can't be answered by voice: the user answers them in the app, as well as any open question not listed under questionForms.".to_string();
+    let mut note = "Cards, Needs you to-dos and approvals counted here can't be answered by voice: the user answers them in the app, as well as any open question not listed under questionForms.".to_string();
     if session.computer.is_some() {
-        note.push_str(" This session is on another computer: what its to-dos ask can't be read from here, and its cards are not counted.");
+        note.push_str(" This session is on another computer: what its to-dos ask can't be read from here, and its cards and the approvals only the user can give are not counted.");
     } else if settings.hides_questions() {
         note.push_str(" What they ask is hidden by the user's read-out setting for questions: say only how many wait and that they answer them in the app.");
     } else if !texts {
@@ -35,10 +36,15 @@ pub(super) async fn waiting(
         );
     } else {
         let (state, session) = (state.clone(), session.clone());
+        let approvals = approvals(&session);
         let (cards, todos) = tokio::task::spawn_blocking(move || read(&state, &session))
             .await
             .unwrap_or_default();
-        for (key, asks) in [("cards", cards), ("needsYou", todos)] {
+        for (key, asks) in [
+            ("cards", cards),
+            ("needsYou", todos),
+            ("approvals", approvals),
+        ] {
             if !asks.is_empty() {
                 value[key] = json!(asks);
             }
@@ -114,6 +120,20 @@ fn read(state: &AppState, session: &SessionInfo) -> (Vec<Value>, Vec<Value>) {
             .map(todo)
             .collect(),
     )
+}
+
+/// What agents ask Ghostex for and only the user may allow (owner_asks/). A step Autopilot held is
+/// said without its words: they can be a command, which has a read-out setting of its own.
+fn approvals(session: &SessionInfo) -> Vec<Value> {
+    let chat = (session.project_id.clone(), session.session_id.clone());
+    crate::owner_asks::waiting()
+        .into_iter()
+        .filter(|ask| ask.homes.iter().any(|home| home.chat == chat))
+        .map(|ask| match ask.request.action {
+            SensitiveAction::AutopilotHeldStep => json!({ "asks": "Autopilot held a step" }),
+            _ => json!({ "asks": short(&ask.request.summary, 300) }),
+        })
+        .collect()
 }
 
 fn todo(item: &Value) -> Value {

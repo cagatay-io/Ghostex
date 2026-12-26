@@ -234,6 +234,44 @@ pub(super) fn write_page_marked(
     Ok(id)
 }
 
+/// Stores a page that came with its chat from another computer (moved.rs) under its own id.
+pub(super) fn write_moved_page(
+    gxserver_state_dir: &Path,
+    id: &str,
+    mut record: serde_json::Value,
+    html: &str,
+) -> std::io::Result<()> {
+    let change_request_ms = record
+        .get("changeRequest")
+        .and_then(serde_json::Value::as_object)
+        .map(|cr| {
+            cr.get("requestedAtMs")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+        });
+    {
+        let _guard = RECORD_WRITE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = visual_pages_dir(gxserver_state_dir);
+        fs::create_dir_all(&dir)?;
+        let html_path = dir.join(format!("{id}.html"));
+        fs::write(&html_path, html)?;
+        if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
+            let parsed_questions = super::questions::parse_questions(html);
+            record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+            record["indexedHtmlLen"] = json!(len);
+            record["indexedHtmlMtimeSecs"] = json!(secs);
+            record["indexedHtmlMtimeNanos"] = json!(nanos);
+        }
+        write_record(gxserver_state_dir, id, &record)?;
+    }
+    if let Some(req_ms) = change_request_ms {
+        super::user_actions::note_active_change_request(gxserver_state_dir, id, req_ms);
+    }
+    Ok(())
+}
+
 /// Exact file fingerprint (`len`, modification time seconds + subsec nanos) tying
 /// `indexedQuestionTags` in `<id>.json` to the exact `<id>.html` version on disk.
 fn html_fingerprint(path: &Path) -> Option<(u64, u64, u32)> {
@@ -263,10 +301,9 @@ pub(super) fn replace_page_html(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
-    let html = &super::question_numbers::keep_question_numbers(
-        &fs::read_to_string(&path).unwrap_or_default(),
-        html,
-    );
+    let stored = fs::read_to_string(&path).unwrap_or_default();
+    let html = &super::question_numbers::keep_question_numbers(&stored, html);
+    let html = &super::section_numbers::keep_section_numbers(&stored, html);
     let temporary = path.with_extension("html.tmp");
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
@@ -543,6 +580,17 @@ pub(super) fn read_record_shared(
     }
 }
 
+/// A record read without the shared cache, for a pass over every page: the cache holds fewer
+/// records than there are pages, so such a pass would push out the ones chats are showing.
+pub(super) fn read_record_uncached(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
+    let bytes = fs::read(record_path(gxserver_state_dir, id)).ok()?;
+    let record = serde_json::from_slice(&bytes).ok()?;
+    Some(with_moved_owner(Arc::new(record)))
+}
+
 pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
     read_record_shared(gxserver_state_dir, id).map(|record| (*record).clone())
 }
@@ -648,6 +696,7 @@ pub(super) enum StoreAnswersError {
 
 /// Stores the reader's answers on the page's record, once: the first submission wins, so a page
 /// cannot type a stream of answers into the agent.
+#[cfg(test)]
 pub(super) fn store_answers(
     gxserver_state_dir: &Path,
     id: &str,
@@ -679,8 +728,11 @@ pub(super) fn store_composed_answers(
         return Ok(None);
     };
     record["answers"] = answers;
-    record["answeredAt"] =
-        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    // `compose` gives the time itself when the page counts as answered as before (take_back.rs).
+    if !record["answeredAt"].is_string() {
+        record["answeredAt"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
     // The answers replace the draft they were written from.
     if let Some(fields) = record.as_object_mut() {
         fields.remove("draft");
@@ -894,7 +946,7 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
-/// Marks a page that shows pictures or a video, which the Inbox's Review says on its row.
+/// Marks a page that shows pictures or a video, which gives its row in the Inbox's Review a picture for an icon.
 pub(super) fn note_has_pictures(
     gxserver_state_dir: &Path,
     id: &str,
@@ -1025,6 +1077,7 @@ fn write_record(
     )
     .and_then(|()| fs::rename(&temporary, &path))?;
     store_record_cache(&path, Arc::new(record.clone()));
+    super::take_back::note_written(gxserver_state_dir, id, record);
     PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
@@ -1046,6 +1099,7 @@ fn write_answers_record(
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
     store_record_cache(&path, Arc::new(record.clone()));
+    super::take_back::note_written(gxserver_state_dir, id, record);
     PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }

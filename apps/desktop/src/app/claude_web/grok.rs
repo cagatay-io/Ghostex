@@ -17,9 +17,17 @@ use serde_json::{Map, Value, json};
 
 use super::place::WebPlace;
 use super::view::grok_web_start_page;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 const SELECTION_FILE: &str = "grok-web-login.json";
 const LOGINS_SETTING: &str = "grokWebLogins";
@@ -273,13 +281,15 @@ impl GhostexGpuiApp {
         let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Grok.view_id());
         let wanted = grok_login_browser_profile(&current_login().id);
         let opened = OPENED_ON.with(|opened| opened.borrow().clone());
-        if opened.is_some_and(|opened| opened != wanted) {
-            self.remove_project_workarea_runtime_cef_surface(slot, cx);
-            self.parked_project_workarea_surfaces
-                .retain(|parked| parked.slot_key != slot);
-            OPENED_ON.with(|opened| *opened.borrow_mut() = None);
-        }
-        self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        self.in_web_place(WebPlace::Grok, cx, |this, cx| {
+            if opened.is_some_and(|opened| opened != wanted) {
+                this.remove_project_workarea_runtime_cef_surface(slot, cx);
+                this.parked_project_workarea_surfaces
+                    .retain(|parked| parked.slot_key != slot);
+                OPENED_ON.with(|opened| *opened.borrow_mut() = None);
+            }
+            this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        });
         cx.notify();
     }
 
@@ -422,10 +432,8 @@ impl GhostexGpuiApp {
                         .get("grokWebStartPage")
                         .and_then(Value::as_str),
                 );
-                let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Grok.view_id());
                 if let Some(surface) = this
-                    .project_workarea_runtime_cef_surfaces
-                    .get(&slot)
+                    .web_place_page(WebPlace::Grok)
                     .map(|entry| entry.surface.clone())
                 {
                     surface.update(cx, |surface, _| surface.load_url(&start));
@@ -442,7 +450,9 @@ impl GhostexGpuiApp {
             cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
-                this.reload_titlebar_view(mode, window, cx);
+                this.in_web_place(WebPlace::Grok, cx, |this, cx| {
+                    this.reload_titlebar_view(mode, window, cx)
+                });
             }),
         );
         h_flex()

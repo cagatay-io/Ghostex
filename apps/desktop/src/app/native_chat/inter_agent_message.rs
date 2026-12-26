@@ -844,7 +844,7 @@ impl NativeChatView {
         match workspace_tab_agent_icon_path(&agent) {
             // The sidebar's coordinator crown and colours (`coordinator_icon` in native_sidebar/threads.rs).
             _ if card["coordinator"] == true => icon(
-                "titlebar/coordinator-crown-points.svg",
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
                 mark,
                 if p.light {
                     rgb(0x000000).into()
@@ -933,7 +933,7 @@ impl NativeChatView {
                     id: format!("{key}:delivery").into(),
                     role: gpui::Role::Status,
                     lead: None,
-                    status: failure.into(),
+                    status: ghostex_i18n::tr_sent(&failure).into(),
                     color: p.muted,
                     actions,
                     end,

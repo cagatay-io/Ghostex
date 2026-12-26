@@ -1,8 +1,15 @@
 //! Previous Sessions commands: the list and transcript sizes, restoring and deleting a previous session, and the retired search-by-text row.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_previous_sessions_command(
@@ -56,12 +63,8 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
                 {
-                    let chat_search_query = command
-                        .get("chatSearchQuery")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|query| !query.is_empty())
-                        .map(str::to_string);
+                    let chat_search_query =
+                        crate::app::session_chat_surfaces::ChatSearchJump::from_command(command);
                     let text = |key: &str| {
                         let text = command.get(key)?.as_str()?.trim();
                         (!text.is_empty()).then(|| text.to_string())
@@ -130,7 +133,7 @@ impl GhostexGpuiApp {
         &mut self,
         history_id: String,
         named: Option<(String, Option<String>)>,
-        chat_search_query: Option<String>,
+        chat_search_query: Option<crate::app::session_chat_surfaces::ChatSearchJump>,
         undone: bool,
         cx: &mut gpui::Context<Self>,
     ) {

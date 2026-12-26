@@ -428,6 +428,7 @@ pub(crate) fn session_row(
             quota_resets_at_ms: session.quota_resets_at.as_deref().and_then(parse_iso_ms),
         },
         last_interaction_at,
+        last_user_message_at: session.last_user_message_at.clone(),
         session_note,
         favicon_data_url: None,
         has_composer_draft: session.has_composer_draft,
@@ -474,6 +475,11 @@ pub(crate) fn session_row(
         is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        last_message: session
+            .last_message
+            .as_ref()
+            .filter(|last| !last.text.is_empty())
+            .map(|last| (last.text.clone(), last.at)),
         started_by_coordinator: session.started_by_coordinator,
         coordinator_parent: match (
             session.coordinator_project_id.as_deref(),

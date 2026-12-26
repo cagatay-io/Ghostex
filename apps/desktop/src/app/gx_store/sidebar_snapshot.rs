@@ -369,7 +369,6 @@ pub(super) fn snapshot_from_view(
     let phase = web_time::Instant::now();
 
     let snapshot = NativeSidebarSnapshot {
-        lists_lanes: false,
         scroll_scope: view.scroll_scope.clone(),
         rename_request: input.rename_request.clone(),
         reveal_request: input.reveal_request.clone(),
@@ -427,6 +426,10 @@ pub(super) fn snapshot_from_view(
                     hidden: space.hidden,
                     joined_workspace: space.joined_workspace.clone(),
                     logo: space.logo.clone(),
+                    logo_is_project: space
+                        .first_project
+                        .as_ref()
+                        .is_some_and(|project| project.icon_data_url.is_some()),
                 },
             )
             .collect(),
@@ -695,6 +698,9 @@ fn project_context(group: &GroupView) -> Option<Value> {
         "discoveredIconDataUrl",
         context.discovered_icon_data_url.clone(),
     );
+    if let Some(tile) = &context.icon_tile {
+        object.insert("iconTile".to_string(), tile.to_icon());
+    }
     if !context.repos.is_empty() {
         object.insert("repos".to_string(), json!(context.repos));
     }
@@ -793,11 +799,10 @@ fn collection_menu(
         collection.collection_id.clone(),
         collection.color.clone(),
         collection.group_ids.clone(),
-        cache.key.as_ref().is_some_and(|key| {
-            key.hidden_items
-                .collection_keys
-                .contains(&collection.storage_id)
-        }),
+        cache
+            .key
+            .as_ref()
+            .is_some_and(|key| key.hidden_items.hides_collection(&collection.storage_id)),
     );
     if let Some(cached) = cache.collections.get(&collection.collection_id)
         && cached.identity == identity

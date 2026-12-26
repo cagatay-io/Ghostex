@@ -7,6 +7,7 @@
 //! User, 2026-11-08: "this pin is fugly please fix. we should use the other look for the pin we have in the app already (filled / unfilled)". Every pin in the app is now the one Tabler pin pair: Pin shows the outline (`pin-outline`) and Unpin the filled pin (`pin-filled`), in this menu, its hover button and the bulk menus. This supersedes the 2026-09-19 upright pushpin and crossed-out pushpin. Every sidebar menu label is Title Case ("Close Inactive",
 //! "Pin Selected"), except disabled status sentences.
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use ghostex_gx_protocol::snooze::{SnoozeFor, CUSTOM_LABEL, SNOOZE_CHOICES};
 
 use crate::sidebar_view::ordering::session_is_snoozed;
@@ -76,6 +77,8 @@ pub struct SessionGroupMoves {
     /// The projects Move to project can take it to (the chat's own computer's projects, without
     /// Ghostex's), as `(project id, name)`. Empty for a row that can't go.
     pub projects: Vec<(String, String)>,
+    /// It is in No project now, so Move to Project is how it gets a project.
+    pub from_no_project: bool,
 }
 
 /// One of the project's user-made groups.
@@ -512,23 +515,28 @@ fn set_session_tag_value(message: &serde_json::Value) -> Option<Option<String>> 
     )
 }
 
-/// Move to project, on a chat: a page of the chat's own computer's projects.
+/// Move to Project, on a chat: a page of the chat's own computer's projects. `place` is where in the
+/// menu it stands (layout.rs `spot_rows`), which depends on where the chat is.
 ///
-/// CDXC:Projects 2026-11-27 DECISION:
-/// User (Q5262 B, Q5284 A): a chat in No project moves to an existing project from its menu, at
-/// once with no confirm. Since 2026-12-24 every chat has it, because dropping one on another project
-/// no longer moves it there (sidebar_drag/session_place.rs), and as that drop did, a chat of a
-/// project whose agent is working asks first. gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
+/// CDXC:Projects 2026-12-25 DECISION:
+/// User (Q2817 "Make it harder to do by accident", Q2824): every move to another project asks once
+/// and offers Undo after it, also out of No project. Supersedes "at once with no confirm" (2026-11-27,
+/// Q5262 B, Q5284 A). Since 2026-12-24 every chat has the row, because dropping one on another project
+/// no longer moves it there (sidebar_drag/session_place.rs). gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
 /// resumes a Claude or Codex chat in the project's folder and starts any other agent there from a
 /// handover of the chat; the desktop then opens the moved chat (native_sidebar/move_to_project.rs).
 /// Terminals are not offered: a shell has no conversation to carry.
 fn move_to_project_item(
+    place: &str,
     id: &str,
     row: &SessionRow,
     moves: Option<&SessionGroupMoves>,
     stale: bool,
 ) -> Option<MenuItem> {
     let moves = moves.filter(|moves| !stale && !moves.projects.is_empty())?;
+    if moves.from_no_project != (place == "moveToProject") {
+        return None;
+    }
     // Rows draw agents and terminals alike as "terminal" (rows.rs `session_kind`); a chat is the
     // one with an agent.
     let is_chat = row.is_native_chat || row.agent_icon.is_some();
@@ -546,7 +554,7 @@ fn move_to_project_item(
             )
         })
         .collect();
-    Some(layout_submenu("moveToProject", children).with_page())
+    Some(layout_submenu(place, children).with_page())
 }
 
 /// Move to New Group, or the Move to Group page once the project has a group to move to or
@@ -648,7 +656,7 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
         if !row.is_main_coordinator && !row.is_chief {
             rows.push(MenuItem::row(
                 "Make Main Coordinator",
-                "coordinator-crown-points",
+                COORDINATOR_ICON,
                 MenuCommand::coordinator_session(id, "makeMain"),
             ));
         }
@@ -680,7 +688,7 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
                 MenuCommand::coordinator_session(id, "viewPlaybook"),
             ),
             // CDXC:Coordinators 2026-11-07: the user's playbook overrides (for every coordinator on
-            // this one's computer) open from here too; see server/src/coordinators/playbook.rs.
+            // this one's computer) open from here too; see server/src/coordinators/playbook/.
             MenuItem::row(
                 "Playbook Overrides…",
                 "pencil",
@@ -1169,9 +1177,11 @@ impl Places<'_, '_> {
             }
             "makeCoordinator" => make_coordinator_rows(id, row, group, caps, in_box),
             "postponeBy" => postpone_rows(id, row, caps, input.settings.delayed_send_enabled),
-            "moveToProject" => move_to_project_item(id, row, input.group_moves, group.is_stale)
-                .into_iter()
-                .collect(),
+            "moveToProject" | "moveToOtherProject" => {
+                move_to_project_item(place, id, row, input.group_moves, group.is_stale)
+                    .into_iter()
+                    .collect()
+            }
             "moveToGroup" if group.can_create_session_group => move_to_group_item(
                 id,
                 input.group_moves,

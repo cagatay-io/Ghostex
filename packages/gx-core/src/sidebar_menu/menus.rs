@@ -640,9 +640,7 @@ impl<'a> SidebarMenus<'a> {
                 .inputs
                 .ui
                 .hidden_items
-                .group_ids
-                .iter()
-                .any(|group_id| *group_id == group.core.group_id),
+                .hides_group(&group.core.group_id),
             open_targets: &self.host.open_targets,
             clone_on: super::clone_on::clone_on_menu(group, self.inputs),
             workspace: self.workspaces.as_ref().and_then(|workspaces| {
@@ -710,8 +708,7 @@ impl<'a> SidebarMenus<'a> {
                 .inputs
                 .ui
                 .hidden_items
-                .collection_keys
-                .contains(&collection.storage_id),
+                .hides_collection(&collection.storage_id),
             tag_list_items: &self.inputs.settings.tag_list_items,
             session_tags_enabled: self.inputs.settings.session_tags_enabled,
             catalog: &self.catalog,
@@ -808,11 +805,17 @@ impl<'a> SidebarMenus<'a> {
         // Move to project's list stands on its own: a row offers it even where Move to Group has
         // nothing to offer.
         let projects = self.project_moves(row);
+        let from_no_project = row.key.as_ref().is_some_and(|key| {
+            let loaded = self.core.presentation().loaded(&key.machine);
+            let from = loaded.and_then(|loaded| loaded.project(&key.project_id));
+            from.is_some_and(|project| project.is_no_project)
+        });
         let only_projects = |projects: Vec<(String, String)>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
                 groups: Vec::new(),
                 projects,
+                from_no_project,
             })
         };
         let Some(project) = row.key.as_ref().map(|key| key.project_key()) else {
@@ -841,6 +844,7 @@ impl<'a> SidebarMenus<'a> {
             project_list_id,
             groups,
             projects,
+            from_no_project,
         })
     }
 
@@ -890,7 +894,7 @@ impl<'a> SidebarMenus<'a> {
                     && project.worktree.is_none()
                     && project.project_id != key.project_id
                     && workspace.is_none_or(|open| of_workspace.is_none_or(|own| own == open))
-                    && !(self.inputs.ui.hidden_items.group_ids).contains(&own.to_sidebar_group_id())
+                    && !(self.inputs.ui.hidden_items).hides_group(&own.to_sidebar_group_id())
             };
             let projects = loaded.projects().iter().filter(listed);
             Some(

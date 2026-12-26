@@ -70,8 +70,11 @@ pub struct SidebarRevealPlan {
     pub collapsed_coordinators: Vec<String>,
     /// Main Hub's per-computer fold hiding this row (Ask Ghostex AI or Autopilot supervisor).
     pub collapsed_machine_fold: Option<String>,
-    /// The group, its collection or its Space is hidden and Show Hidden is off.
+    /// The group's Space is hidden and Show Hidden is off.
     pub show_hidden: bool,
+    /// What the user hid that the row is in, its project or its collection, while Show Hidden is
+    /// off (`SidebarHiddenItems::shown_again`).
+    pub show_again: Vec<String>,
     /// The ticked tag filters leave the row out.
     pub clear_tag_filters: bool,
 }
@@ -106,6 +109,9 @@ impl SidebarRevealPlan {
         }
         if self.show_hidden {
             intents.push(SidebarUiIntent::ToggleShowHidden);
+        }
+        for id in &self.show_again {
+            intents.push(SidebarUiIntent::ShowHiddenItem { id: id.clone() });
         }
         if self.clear_tag_filters {
             for tag in &ui.selected_tag_filters {
@@ -209,6 +215,24 @@ pub fn reveal_plan(
         .as_ref()
         .map(|collection_id| format!("{}:{collection_id}", inputs.ui.section_key()));
 
+    let hidden_items = &inputs.ui.hidden_items;
+    // A hidden Space is lifted with Show Hidden: the selection never rests on one while it is off,
+    // so selecting it alone would leave the row out (CDXC:Spaces 2026-11-21 in spaces.rs
+    // `Space::shown`).
+    let show_hidden = !inputs.ui.show_hidden && space.as_ref().is_some_and(|space| space.hidden);
+    let show_again = match inputs.ui.show_hidden || show_hidden {
+        true => Vec::new(),
+        false => {
+            let owner = super::assemble::owner_project_group_id(&found.group_id);
+            let groups = std::iter::once(found.group_id.clone()).chain(owner);
+            let groups = groups.filter(|group_id| hidden_items.hides_group(group_id));
+            let collection = collection_storage_id.clone();
+            groups
+                .chain(collection.filter(|id| hidden_items.hides_collection(id)))
+                .collect()
+        }
+    };
+
     Some(SidebarRevealPlan {
         collapsed_group: inputs
             .ui
@@ -236,15 +260,8 @@ pub fn reveal_plan(
             .unwrap_or_default()
             .get(found.section)
             .then_some(found.section),
-        // A hidden Space is lifted the same way: the selection never rests on one while Show
-        // Hidden is off, so selecting it alone would leave the row out (CDXC:Spaces 2026-11-21 in
-        // spaces.rs `Space::shown`).
-        show_hidden: !inputs.ui.show_hidden
-            && (space.as_ref().is_some_and(|space| space.hidden)
-                || inputs.ui.hidden_items.group_ids.contains(&found.group_id)
-                || collection_storage_id.is_some_and(|storage_id| {
-                    inputs.ui.hidden_items.collection_keys.contains(&storage_id)
-                })),
+        show_hidden,
+        show_again,
         // `applyNativeSidebarReveal` asks the row itself, not why it was missing: a ticked filter
         // the row does not match is lifted whether or not something else also kept it out.
         clear_tag_filters: !inputs.ui.selected_tag_filters.is_empty()
@@ -270,73 +287,6 @@ pub fn reveal_plan(
         group_id: found.group_id.clone(),
         storage_id: found.storage_id.clone(),
     })
-}
-
-impl SidebarViewModel {
-    /// What folds `sidebar_session_id` away in its lane, or filters it out, while the lanes are
-    /// listed. A row the filter leaves out is in no list, so what folds it is known once these are
-    /// applied. Which lane is open is the caller's (`LaneGroup::open`).
-    pub fn lane_reveal_intents(
-        &self,
-        sidebar_session_id: &str,
-        now_ms: u64,
-    ) -> Vec<SidebarUiIntent> {
-        let Some((lanes, inputs)) = self.listed_lanes() else {
-            return Vec::new();
-        };
-        let leads = lanes.groups.iter().filter_map(|group| {
-            let lane = group.core.lane.as_ref()?;
-            Some(&lane.lead.as_ref()?.row.sidebar_session_id)
-        });
-        // A lane's header is always there.
-        if leads.into_iter().any(|lead| lead == sidebar_session_id) {
-            return Vec::new();
-        }
-        let ui = &inputs.ui;
-        let settings = &inputs.settings;
-        let (parking, working) = (
-            settings.enable_session_parking,
-            settings.group_working_sessions,
-        );
-        let Some(found) = locate(lanes, sidebar_session_id, parking, working, now_ms) else {
-            if !self.lists_in_a_lane(sidebar_session_id) {
-                return Vec::new();
-            }
-            let tags = ui.selected_tag_filters.iter().cloned();
-            return tags
-                .map(|tag| SidebarUiIntent::ToggleTagFilter { tag })
-                .collect();
-        };
-        let group = lanes.group(&found.group_id);
-        let sections = group.iter().flat_map(|group| &group.core.sections);
-        let mut sections = sections.filter(|section| section.collapsed);
-        let heading = sections
-            .any(|section| section.id == found.section)
-            .then(|| self.section_toggle(&found.storage_id, found.section));
-        let folded = found.folded_by.into_iter();
-        let folded = folded.map(
-            |sidebar_session_id| SidebarUiIntent::ToggleCoordinatorCollapsed { sidebar_session_id },
-        );
-        heading.into_iter().chain(folded).collect()
-    }
-
-    /// What a click on a heading does. The one over the threads of a lane's own coordinator is that
-    /// coordinator's fold.
-    pub fn section_toggle(&self, storage_id: &str, section: SectionId) -> SidebarUiIntent {
-        let lane = self.listed_lanes().and_then(|(lanes, _)| {
-            let group = lanes.group(storage_id)?;
-            Some(group.core.lane.as_ref()?.lead.as_ref()?)
-        });
-        match lane.filter(|_| section == SectionId::Threads) {
-            Some(lead) => SidebarUiIntent::ToggleCoordinatorCollapsed {
-                sidebar_session_id: lead.row.sidebar_session_id.clone(),
-            },
-            None => SidebarUiIntent::ToggleSection {
-                storage_id: storage_id.to_string(),
-                section,
-            },
-        }
-    }
 }
 
 /// The inputs with everything that hides a row lifted: the Space, Show Hidden and the tag filters,

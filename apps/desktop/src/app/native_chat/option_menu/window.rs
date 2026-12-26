@@ -70,6 +70,45 @@ pub(in crate::app::native_chat) enum MenuSide {
     /// anchor's sides) and shifted to stay inside the box, these bounds
     /// (`PillsStripCells::menu_anchor` in pills_strip.rs has the user's words).
     Pill(Bounds<Pixels>),
+    /// A row of the details panel docked right of the chat (session_details/air.rs): in the chat
+    /// beside the row, their tops level, as tall as it needs.
+    Row,
+}
+
+/// How the message was going when a menu opened.
+#[derive(Clone, Copy, Debug)]
+struct TypingAtOpen {
+    at: web_time::Instant,
+    /// Opened by a click on one of the chat box's own pills, not by a hotkey.
+    from_pill: bool,
+    message_started: bool,
+}
+
+/// A character this soon after a menu opened was on its way before anyone could read the menu.
+const STILL_TYPING: Duration = Duration::from_millis(400);
+
+/// Whether a character typed into a menu that opened `since` ago belongs to the message.
+///
+/// CDXC:SessionChat 2026-12-25 WHY:
+/// The accidental model change of 2026-12-24 came with a message half typed: a trackpad click opened the model list and the next letters pressed its buttons (R, C, F, A and M open lists or flip Fast mode). A pill clicked with a message started keeps the letters going into that message, unless the menu has a search field, which is where a picked model is typed too. Opened by its hotkey, the picker keeps its letters (CDXC:SessionChat 2026-09-24 in model_menu/keys.rs).
+fn typing_belongs_to_message(
+    from_pill: bool,
+    message_started: bool,
+    since: Duration,
+    has_search: bool,
+) -> bool {
+    from_pill && (since < STILL_TYPING || (message_started && !has_search))
+}
+
+/// The text a key press types, or `None` for a shortcut or a key that types nothing.
+pub(super) fn typed_text(key: &gpui::Keystroke) -> Option<String> {
+    let modifiers = &key.modifiers;
+    if modifiers.control || modifiers.platform || modifiers.function {
+        return None;
+    }
+    key.key_char
+        .clone()
+        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }
 
 pub(in crate::app::native_chat) struct ChatOptionMenu {
@@ -116,6 +155,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     tooltips: Option<gpui::TooltipSuppression>,
     /// The working-row pill this menu belongs to (`chat_pills.rs`), told when the menu goes away.
     pill: Option<&'static str>,
+    /// Whether the text box may still be getting the user's typing; see [`typing_belongs_to_message`].
+    typing: TypingAtOpen,
     /// Its first panel opens above the trigger on this side of it (`NativeChatView::menu_side`).
     side: Option<MenuSide>,
 }
@@ -127,6 +168,8 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) heights: Vec<f32>,
     pub(super) focus: FocusHandle,
     pub(super) selected: Option<usize>,
+    /// A key moved `selected`, so Enter may run it. A mode list opens on the mode in use without it.
+    pub(super) keyed: bool,
     /// The tile the arrow keys are on while the selected row is a quick row.
     pub(super) selected_tile: usize,
     pub(super) scroll: ScrollHandle,
@@ -246,7 +289,9 @@ impl ChatOptionMenu {
         let height = height.min(available.size.height - px(24.0 * scale));
         // A menu above its trigger stays above it, as `open_panel_at` placed it.
         let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
-        let above = depth == 0 && self.side.is_some() && room_above >= px(MIN_ROOM_ABOVE * scale);
+        let above = depth == 0
+            && self.side.is_some_and(|side| side != MenuSide::Row)
+            && room_above >= px(MIN_ROOM_ABOVE * scale);
         let height = if above {
             height.min(room_above)
         } else {
@@ -492,6 +537,31 @@ impl ChatOptionMenu {
         self.retake_key(cx);
     }
 
+    pub(super) fn typing_belongs_to_message(&self, has_search: bool) -> bool {
+        typing_belongs_to_message(
+            self.typing.from_pill,
+            self.typing.message_started,
+            self.typing.at.elapsed(),
+            has_search,
+        )
+    }
+
+    /// Closes the menu with nothing changed and types `text` in the chat box.
+    pub(super) fn close_and_type(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
+        let (chat, source) = (self.chat.clone(), self.source);
+        self.close(None, cx);
+        cx.defer(move |cx| {
+            let _ = source.update(cx, |_, window, cx| {
+                let _ = chat.update(cx, |chat, cx| {
+                    chat.insert_composer_drop_text(&text, window, cx)
+                });
+            });
+        });
+    }
+
     /// Runs a chat command without closing the menu (Switch Account panel controls).
     pub(super) fn dispatch(&mut self, command: Value, cx: &mut Context<Self>) {
         let chat = self.chat.clone();
@@ -654,6 +724,8 @@ impl ChatOptionMenu {
         // A composer menu keeps its edge on its trigger's: when the room on that side is too narrow
         // it narrows instead of sliding past the trigger (the clamp below would otherwise push it).
         let side = self.side.filter(|_| depth == 0 && !below);
+        let beside_row = side == Some(MenuSide::Row);
+        let side = side.filter(|_| !beside_row);
         let width = match side {
             Some(MenuSide::Right) => {
                 width.min(anchor.right() - available.left() - px(12.0 * scale))
@@ -664,7 +736,7 @@ impl ChatOptionMenu {
             }
             Some(MenuSide::Left) => width.min(available.right() - px(12.0 * scale) - anchor.left()),
             Some(MenuSide::Pill(within)) => width.min(within.size.width),
-            None => width,
+            Some(MenuSide::Row) | None => width,
         };
         // CDXC:ContextMenus 2026-11-29 SEE-ALSO: a quick row's tiles that don't fit this width at
         // their normal size become rows under it (gx-core sidebar_menu/quick_fit.rs), as in the
@@ -785,6 +857,8 @@ impl ChatOptionMenu {
             } else {
                 anchor.bottom() + px(4.0 * scale)
             }
+        } else if beside_row {
+            anchor.top()
         } else if side.is_some()
             && anchor.top() - px(4.0 * scale) - height >= available.top() + margin
         {
@@ -1085,6 +1159,7 @@ impl ChatOptionMenu {
                             );
                             // A mode list opens on the mode in use, so the arrows start there; one
                             // reopened in place stays on the row it was on.
+                            let keyed = reselect.is_some();
                             let selected = reselect
                                 .and_then(|id| rows.iter().position(|row| row["id"] == id))
                                 .or_else(|| {
@@ -1099,6 +1174,7 @@ impl ChatOptionMenu {
                                 heights,
                                 focus,
                                 selected,
+                                keyed,
                                 selected_tile: 0,
                                 scroll: Default::default(),
                                 child: None,
@@ -1195,6 +1271,7 @@ impl ChatOptionMenuPanel {
             _ => {
                 let highlighted = self
                     .selected
+                    .filter(|_| self.keyed)
                     .and_then(|index| self.rows.get(index))
                     .map(|row| row["id"].clone())
                     .filter(Value::is_string);
@@ -1308,6 +1385,16 @@ impl NativeChatView {
         self.open_chat_menu(rows, trigger, width, false, false, window, cx);
     }
 
+    /// Another menu of the app opens over this chat: what floats here makes way for it, leaving
+    /// focus to that menu.
+    pub(crate) fn close_floating_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.option_menu.take() {
+            self.menu_toggle.note_closed();
+            menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
+            cx.notify();
+        }
+    }
+
     fn open_chat_menu(
         &mut self,
         rows: Vec<Value>,
@@ -1319,8 +1406,12 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         // Taken first, so a side set for a menu that does not open never reaches the next one.
-        let side = self.menu_side.take();
+        let mut side = self.menu_side.take();
+        if self.air_row_menu(trigger) {
+            side = Some(MenuSide::Row);
+        }
         if rows.is_empty() {
+            self.menu_from_pill = false;
             return;
         }
         watch_pointer_presses();
@@ -1349,6 +1440,11 @@ impl NativeChatView {
         let parent = super::super::child_window::window_native_view(window)
             .unwrap_or(self.config.parent_native_view);
         let outside_pane = std::mem::take(&mut self.menu_outside_pane);
+        let typing = TypingAtOpen {
+            at: web_time::Instant::now(),
+            from_pill: std::mem::take(&mut self.menu_from_pill) && !outside_pane,
+            message_started: !self.draft.trim().is_empty(),
+        };
         let tooltips = Some(Root::suppress_tooltips(window, cx));
         let owner = crate::app::window::popup_frame::PopupOwner::of(window, cx);
         let menu = cx.new(|_| ChatOptionMenu {
@@ -1374,6 +1470,7 @@ impl NativeChatView {
             model_effort: None,
             tooltips,
             pill: None,
+            typing,
             side,
         });
         menu.update(cx, |menu, cx| {

@@ -3,6 +3,8 @@
 //! Ported from the TypeScript sidebar page (frozen in the deleted
 //! `tooling/gx-core/sidebar-page-frozen/navigation.ts`; see git history).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
+
 use crate::app_lifecycle::APP_LIFECYCLE_ACTIONS;
 use crate::sidebar_actions::{
     GROUP_SESSIONS_BY_TAGS_ACTION, GROUP_WORKING_SESSIONS_ACTION,
@@ -34,9 +36,6 @@ pub const EXPAND_ALL_ICON: &str = "arrows-diagonal";
 /// `more_menu`). The renderer keeps its tick current while the menu is open by this label.
 pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
 
-/// The submenu Ghostex Flow adds below it (the desktop's flow/menus.rs).
-pub const SHOW_ONLY_COMPUTERS_LABEL: &str = "Show only computers";
-
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
@@ -49,11 +48,15 @@ pub const ADD_PROJECT_ACTION: &str = "addProject";
 
 /// The menu's Coordinator row, which opens a new draft with Coordinator mode enabled.
 pub const NEW_COORDINATOR_ACTION: &str = "newCoordinator";
+/// "AI Adds a Project": Add Project, open on Ask an agent.
+pub const ASK_FOR_PROJECT_ACTION: &str = "askForProject";
 
 /// The message a row for one of the app's panels posts: `{ type, panel }`, `panel` being one of
 /// the `MENU_PANEL_*` ids. Only a host that says it has those panels gets the rows
 /// (`MenuHost::menu_panels`).
 pub const MENU_PANEL_MESSAGE_TYPE: &str = "openSidebarMenuPanel";
+/// Switches this window between Gx Max and Gx Air (`{ type, on }`).
+pub const GX_AIR_MESSAGE_TYPE: &str = "switchGxAir";
 pub const MENU_PANEL_HELP: &str = "help";
 pub const MENU_PANEL_RESOURCES: &str = "resources";
 pub const MENU_PANEL_DEV_SERVERS: &str = "devServers";
@@ -397,37 +400,24 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     if !more.is_empty() {
         more.push(MenuItem::separator());
     }
-    // Coordinator, Browser and Terminal moved here (and to the project header menu) when the New
-    // Thread picker was removed.
     // CDXC:Sidebar 2026-11-27 DECISION:
     // User: "Add a "New" label above these so it's clear what they do". A "New" heading, in the
-    // menu's own heading style, sits over Terminal,
-    // Coordinator and Browser.
-    more.push(MenuItem::heading("New"));
-    more.push(
-        MenuItem::row(
-            "Terminal",
-            "terminal-2",
-            MenuCommand::command(message::create_session()),
-        )
-        .with_hotkey("createSession"),
-    );
-    more.push(intent(
-        "Coordinator",
-        "coordinator-crown",
-        NEW_COORDINATOR_ACTION,
-    ));
-    if !input.settings.browser_view_tab_hidden {
-        more.push(
-            MenuItem::row(
-                "Browser",
-                "world",
-                MenuCommand::command(message::open_browser_chat()),
-            )
-            .with_hotkey("openBrowserPane"),
-        );
+    // menu's own heading style, sits over what `new_session_menu` starts. Since 2026-12-25 these rows
+    // are here only while the New session button, which has them in its own menu, is turned off.
+    if !input.settings.show_new_session_button {
+        more.push(MenuItem::heading("New"));
+        more.extend(new_session_menu(input.settings));
+        more.push(MenuItem::separator());
     }
-    more.push(MenuItem::separator());
+    // CDXC:GxAir 2026-12-26 DECISION: User: "put switch to Gx Air in the hamburger menu in the
+    // sidebar pls". Only while the Gx Air beta is on in Settings > Extensions.
+    if input.host.gx_air_offered {
+        more.push(MenuItem::row(
+            "Switch to Gx Air",
+            "switch-horizontal",
+            MenuCommand::command(message::switch_gx_air(true)),
+        ));
+    }
     // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
     more.push(intent("Commands", "bolt", COMMANDS_ACTION));
     more.push(intent("Agents Hub", "users-group", "agentsHub"));
@@ -540,6 +530,42 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     more.push(MenuItem::separator());
     more.push(intent("Settings", "settings", "settings"));
     more
+}
+
+/// The menu of the arrow beside New session: everything else the sidebar starts.
+///
+/// CDXC:Sidebar 2026-12-26 DECISION:
+/// User, of the New session button: it should "have a dropdown next to it" with a row for getting a project by chatting. They picked "Everything you can start" for the rest (Terminal, Coordinator and Browser moved here from New in the ☰ menu) and asked to "put agent adds a project under a separator line as the last optino in this menu", then renamed that row: "AI Adds a Project" not "Agent Adds a Project".
+pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
+    let intent = |label: &str, icon: &str, action: &str| {
+        MenuItem::row(label, icon, MenuCommand::sidebar_action(action))
+    };
+    let mut rows = vec![
+        MenuItem::row(
+            "Terminal",
+            "terminal-2",
+            MenuCommand::command(message::create_session()),
+        )
+        .with_hotkey("createSession"),
+        intent("Coordinator", COORDINATOR_ICON, NEW_COORDINATOR_ACTION),
+    ];
+    if !settings.browser_view_tab_hidden {
+        rows.push(
+            MenuItem::row(
+                "Browser",
+                "world",
+                MenuCommand::command(message::open_browser_chat()),
+            )
+            .with_hotkey("openBrowserPane"),
+        );
+    }
+    rows.push(MenuItem::separator());
+    rows.push(intent(
+        "AI Adds a Project",
+        "folder-plus",
+        ASK_FOR_PROJECT_ACTION,
+    ));
+    rows
 }
 
 /// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.

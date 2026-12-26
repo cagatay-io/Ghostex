@@ -27,6 +27,7 @@ mod focus_tests;
 mod gbot_call;
 mod hex_waiting;
 mod hey_ghostex;
+mod hey_ghostex_about;
 mod http;
 mod inbox;
 mod interrupted;

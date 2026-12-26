@@ -100,7 +100,7 @@ const CONTINUE: &str = "Continue the unfinished task from the last confirmed pro
 /// GitHub #608: a user with no saved accounts left Ghostex closed overnight, and on launch account recovery restarted their orchestrator and typed the Continue prompt, about 10% of their usage, with nothing in the app saying so. From the decision page (i608-fix), the user picked: with no saved account recovery does nothing at a usage limit, so the session stays at the agent's own limit notice (Q3227 "stay stopped"; "Wait for reset", picked on purpose, still waits); a limit wait left from before a gxserver restart never sends on its own, the limit card asks instead (Q3228 "ask first"); every wait shows on the limit card with Stop, and the prompt Ghostex types says Ghostex sent it (Q3229 "card and line"); Switch accounts stays the default (Q3230).
 /// CDXC:AgentProviders 2026-11-29 DECISION:
 /// GitHub #812: extends #608 for sessions covered by Autopilot. When Autopilot is on, the account policy is enabled (not explicitly set to "Do nothing"), and no saved account can take over, Ghostex reads the reset time from the agent's own limit message ("resets in ..." or clock time with timezone like "resets 3pm (Europe/Berlin)"), schedules one carry-on right after that reset (+ small margin), sends the usual Continue message, and tells the coordinator its threads resumed. When Autopilot is off (on Switch accounts) or the policy is explicitly set to "Do nothing", Q3227 stays unchanged: nothing is scheduled or sent, and "I reset it, continue" stays the way.
-/// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop), server/src/session_chat_notice/classify.rs (`parse_notice_reset`), server/src/server/coordinator_runtime.rs (`note_thread_resumed_after_limit`).
+/// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop), server/src/session_chat_notice/classify.rs (`parse_notice_reset`), server/src/server/coordinator_runtime/limit_resume.rs (`note_thread_resumed_after_limit`).
 pub(crate) const PAUSED_AFTER_RESTART: &str =
     "Ghostex restarted while this session waited for its usage limit.";
 /// Why a chat with a queued message that failed is not continued.
@@ -1130,6 +1130,26 @@ pub(crate) fn plan_session(
     {
         notice.kind = crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT.to_string();
         notice.title = "Usage limit reached".to_string();
+    }
+    // CDXC:AgentProviders 2026-12-25 WHY:
+    // A Native chat's notice calls every failure it has no better name for an `agentError`, a busy or failing service included, so whether that failure got the quick tries depended on which was read first: the transcript, or a screen reading that already held the notice. Most lost, waited five minutes and showed no countdown. The words are compared because an `agentError` can also be news the failed call does not tell.
+    if provider == Provider::Claude
+        && notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR
+    {
+        let told = notice.details.as_deref().map(str::trim);
+        let same = |failure: &super::api_errors::OpenFailure| told == Some(failure.text.as_str());
+        if let Some(failure) = transcript_failure.as_ref().filter(|failure| same(failure)) {
+            notice = failure.notice();
+        } else {
+            match super::api_errors::native_last_call(pid, sid) {
+                Some(super::api_errors::NativeCall::Failed(failure)) if same(&failure) => {
+                    notice = failure.notice();
+                }
+                // The reading is from before the try that is running now: nothing failed since.
+                Some(super::api_errors::NativeCall::NoError) => return Ok(None),
+                _ => {}
+            }
+        }
     }
     // A disabled account that disabled.rs did not act on is not retried here: the same login refuses every continuation.
     if !retryable(&notice)

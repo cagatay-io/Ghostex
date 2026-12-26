@@ -75,12 +75,18 @@ impl HeadlessChat {
             }),
         });
         chat.refusal = None;
+        chat.core.state_mut().questions.press_guard.card_was_read();
         Some(chat)
     }
 
     /// `{pings, finished, snoozed}` (`extras/inbox_catch_up/items.rs`), or `None` with nothing open.
     pub fn items(&self) -> Option<Value> {
         items::items(self.core.state(), &self.context)
+    }
+
+    /// What marks the seen item `id` unread again, while Recent still has it.
+    pub fn restores(&self, id: &str) -> Option<Value> {
+        items::restores(self.core.state(), &self.context, id)
     }
 
     /// Runs a row's command and gives the calls it makes. An empty list means it did nothing: what

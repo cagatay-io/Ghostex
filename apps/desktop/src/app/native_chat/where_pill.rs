@@ -13,7 +13,8 @@
 //!
 //! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): the panel pills
 //! drop their labels first, then the pill shortens its texts (`WhereTier::Short`), then drops the
-//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill.
+//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill. In a
+//! band still too narrow it keeps its two icons alone (`WhereTier::Glyphs`).
 //!
 //! CDXC:SessionChat 2026-11-18 DECISION:
 //! User, of the pill reading "Ghostex · This computer | main": "no need to mention the name of the
@@ -21,6 +22,11 @@
 //! there on the left". The pill no longer names the computer (the hover card and the details still
 //! do); its icon is the computer's own, the one the sidebar draws for it (picked in Settings >
 //! Devices, else its system's), and today's plain icons only while that is not known yet.
+//!
+//! CDXC:SessionChat 2026-12-26 DECISION:
+//! User (Q2985, "Yes, all of it: the branch comes back and the computer's name goes"): the pill is
+//! the same in Ghostex Flow as in Classic. It replaces the 2026-12-25 pill of Flow alone, which
+//! named the computer because the branch was gone from it.
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
@@ -66,16 +72,25 @@ pub(super) enum WhereTier {
     Short,
     /// The computer's icon | branch, shorter.
     Icon,
+    /// The computer's icon | the branch's icon, in a band too narrow for anything more
+    /// (pills_strip.rs `plan_band`).
+    Glyphs,
 }
 
 impl WhereTier {
-    pub(super) const ALL: [WhereTier; 3] = [WhereTier::Full, WhereTier::Short, WhereTier::Icon];
+    pub(super) const ALL: [WhereTier; 4] = [
+        WhereTier::Full,
+        WhereTier::Short,
+        WhereTier::Icon,
+        WhereTier::Glyphs,
+    ];
 
     pub(super) fn index(self) -> usize {
         match self {
             WhereTier::Full => 0,
             WhereTier::Short => 1,
             WhereTier::Icon => 2,
+            WhereTier::Glyphs => 3,
         }
     }
 
@@ -85,6 +100,7 @@ impl WhereTier {
             WhereTier::Full => (170.0, 220.0),
             WhereTier::Short => (130.0, 150.0),
             WhereTier::Icon => (0.0, 110.0),
+            WhereTier::Glyphs => (0.0, 0.0),
         }
     }
 }
@@ -322,9 +338,9 @@ fn card_rows(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1_400);
 
 impl NativeChatView {
-    /// The `wherePill` value, while the session has one and its folder is shown.
+    /// The `wherePill` value, while the session has one.
     pub(super) fn where_pill(&self) -> Option<&Value> {
-        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object() && !self.config.in_flow)
+        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object())
     }
 
     /// CDXC:Titlebar 2026-11-18 DECISION:
@@ -344,14 +360,14 @@ impl NativeChatView {
 
     /// The pill's border box width at each tier (unscaled), before it is drawn, for the strip's
     /// fit (`plan_strip_with_where`).
-    pub(super) fn where_pill_widths(&self, p: &ChatAppearance, cx: &gpui::App) -> Option<[f32; 3]> {
+    pub(super) fn where_pill_widths(&self, p: &ChatAppearance, cx: &gpui::App) -> Option<[f32; 4]> {
         let pill = self.where_pill()?;
         let width = |label: &str| {
             super::fonts::label_width(label, &p.font, FontWeight::NORMAL, 13.0 * p.scale, cx)
                 / p.scale
         };
         let measured = Measured {
-            project: width(&text(pill, "project")),
+            project: width(&text(&pill, "project")),
             branch: pill["branch"].as_str().map(width),
             switchable: pill["branchMenu"].is_object(),
         };
@@ -403,12 +419,12 @@ impl NativeChatView {
                 .px(px(PAD * s))
                 .py(px(2.0 * s))
         };
-        let icon = |path: String| {
+        let icon = |path: String, color: Hsla| {
             svg()
                 .path(path)
                 .size(px(ICON * s))
                 .flex_shrink_0()
-                .text_color(p.card_muted)
+                .text_color(color)
         };
         // Main Hub's flower stands for the session's place (its card names the computer).
         let main_hub = pill["mainHub"] == Value::Bool(true);
@@ -476,11 +492,11 @@ impl NativeChatView {
                     }
                 }))
                 // A switch in flight shows on the chip it started from.
-                .child(icon(if branch_busy {
-                    icon_path("loader2")
+                .child(if branch_busy {
+                    icon(icon_path("loader2"), p.card_muted)
                 } else {
-                    branch_icon(&pill)
-                }))
+                    icon(branch_icon(&pill), p.card_muted)
+                })
                 .when(branch_w > 0.0, |half| {
                     half.child(label(branch, branch_w, p.foreground))
                 })
@@ -703,7 +719,12 @@ impl NativeChatView {
             .draft_machine_part(cx)
             .is_some_and(|(_, _, others)| others);
         let list = |machines: bool, name: String| {
-            let opens = !machines || elsewhere;
+            // Flow moves a chat between projects in the sidebar.
+            let opens = if machines {
+                elsewhere
+            } else {
+                !self.config.in_flow
+            };
             let place_icon = if machines {
                 machine_icon(pill)
             } else {
@@ -768,7 +789,11 @@ impl NativeChatView {
             .border_b_1()
             .border_color(ink.hairline)
             .text_size(px(13.0 * s))
-            .child(list(false, text(&pill["card"], "title")))
+            .children(
+                Some(text(&pill["card"], "title"))
+                    .filter(|title| !title.is_empty())
+                    .map(|title| list(false, title)),
+            )
             .child(div().flex_1())
             .child(list(true, text(&pill["card"], "subtitle")))
     }

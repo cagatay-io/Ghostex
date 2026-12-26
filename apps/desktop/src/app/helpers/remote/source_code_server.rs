@@ -15,8 +15,25 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::app::helpers::remote::windows_code::*;
+use crate::app::helpers::source_server::*;
+use crate::app::model::runtime_state::*;
+use crate::component_store;
+use crate::prelude::*;
 
 /// The line after the Windows Code launch script on SSH stdin; the input stays open after it.
 const SOURCE_CODE_SERVER_REMOTE_WINDOWS_SCRIPT_END: &str = "#ghostex-code-launch-end";
@@ -375,7 +392,10 @@ pub(crate) fn source_code_server_remote_launch_command(
         "set -eu\n{}\npackage=\"$code_root/package\"\nruntime=\"$code_root/runtime\"\nmkdir -p \"$runtime/user-data\" \"$runtime/extensions\"\nexec 9>\"$runtime/launch.lock\"\n{lock}\ncd {}\nIFS= read -r GHOSTEX_CODE_SERVER_KEY\nexport GHOSTEX_CODE_SERVER_KEY\nexec \"$package/lib/node\" --eval {} -- \"$package/out/node/entry.js\" --auth none --log info --bind-addr 127.0.0.1:{} --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --ignore-last-opened --app-name 'ghostex Code' --user-data-dir \"$runtime/user-data\" --extensions-dir \"$runtime/extensions\"",
         source_code_server_remote_data_root_script(),
         gpui_shell_single_quote(gpui_path_string(project_path).as_str()),
-        gpui_shell_single_quote(include_str!("source_code_supervisor.js")),
+        gpui_shell_single_quote(concat!(
+            include_str!("../source_server/source_code_theme.js"),
+            include_str!("source_code_supervisor.js")
+        )),
         SOURCE_CODE_SERVER_REMOTE_PORT,
     )
 }

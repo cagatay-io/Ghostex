@@ -1,7 +1,21 @@
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::ffi::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::copy_picture::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::os_cli::windows_notifications::*;
+use crate::app::helpers::project::menu_bar_status::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiMacOSNotificationAuthorizationStatus {
@@ -297,6 +311,17 @@ pub(crate) fn gpui_copy_to_clipboard(item: gpui::ClipboardItem, cx: &mut gpui::A
     }
     cx.write_to_clipboard(item);
     gpui_copy_feedback(cx);
+}
+
+/// The same for text whose menu row says what it is (a session's Copy menu): the notice names it.
+pub(crate) fn gpui_copy_named_to_clipboard(
+    item: gpui::ClipboardItem,
+    name: &str,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(item);
+    gpui_play_copy_sound();
+    crate::app::window::copied_indicator::show_copied_name_indicator(name, cx);
 }
 
 #[cfg(target_os = "macos")]

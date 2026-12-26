@@ -93,15 +93,45 @@ impl GhostexGpuiApp {
                         .child(gap(SIDEBAR_INBOX_ROW_GAP))
                 },
             )
+            .children(self.render_new_pane_row_here(appearance, cx))
             .child(self.render_native_sidebar_inbox_row(appearance, cx))
             .children(
                 switch_row
                     .into_iter()
                     .flat_map(|row| [gap(row_gap).into_any_element(), row]),
             )
+            .children(self.render_space_panel_here(appearance, window, cx))
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_native_sidebar_chief(snapshot, appearance, false, cx))
             .into_any_element()
+    }
+
+    /// The New pane row and the gap under it, in Ghostex Flow (flow/new_pane_row.rs).
+    pub(super) fn render_new_pane_row_here(
+        &self,
+        _appearance: &SidebarAppearance,
+        _cx: &mut gpui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        #[cfg(not(ghostex_web))]
+        if let Some(row) = self.render_flow_new_pane_row(_appearance, _cx) {
+            let gap = div().h(px(SIDEBAR_INBOX_ROW_GAP * _appearance.scale));
+            return vec![row, gap.flex_shrink_0().into_any_element()];
+        }
+        Vec::new()
+    }
+
+    /// What the picked Space holds, hanging from the Space row (flow/space_panel_view.rs).
+    pub(super) fn render_space_panel_here(
+        &self,
+        _appearance: &SidebarAppearance,
+        _window: &gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Div> {
+        #[cfg(not(ghostex_web))]
+        if let Some(panel) = self.render_flow_space_panel(_appearance, _window, _cx) {
+            return Some(div().relative().child(panel));
+        }
+        None
     }
 
     /// The row of the computers (with more than this one, `with_machines`) and the selected
@@ -303,32 +333,18 @@ impl GhostexGpuiApp {
                         }).collect();
                         if !items.is_empty() { items.push(json!({"separator": true})); }
                         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
-                        Self::show_native_sidebar_menu_hung(&json!(items), more_owner.get(), None, Some(("more-spaces".to_owned(), super::menus::press_position(event))), event.position(), scale, window, cx);
+                        Self::show_native_sidebar_menu_hung(&json!(items), more_owner.get(), more_owner.get(), Some(("more-spaces".to_owned(), super::menus::press_position(event))), event.position(), scale, window, cx);
                     }))
                     .map(|button| self.sidebar_focus_stop(button, "space:more", super::focus_order::SidebarStopPlace::Fixed, appearance, cx))))
             .into_any_element(),
         )
     }
 
-    /// What a tile's dot counts, and whether the open session is in it: of the Space's sessions,
-    /// or of its lanes while the window shows Ghostex Flow.
+    /// What a tile's dot counts, and whether the open session is in it.
     pub(super) fn native_space_tile_state(
         &self,
         space: &NativeSidebarSpace,
     ) -> (super::status::TileCounts, bool) {
-        #[cfg(not(ghostex_web))]
-        {
-            let flow = self.native_sidebar.flow.view.as_ref();
-            if let Some((counts, holds)) = flow.and_then(|view| view.space_tile(&space.id)) {
-                // Its chats are on screen (CDXC:Spaces 2026-10-21 in gx-core assemble.rs).
-                let counts = if space.selected {
-                    Default::default()
-                } else {
-                    counts
-                };
-                return (counts, holds);
-            }
-        }
         (space.tile_counts(), space.contains_active_session)
     }
 
@@ -387,6 +403,17 @@ impl GhostexGpuiApp {
             },
             dot_group.clone(),
         );
+        // The first project's icon, when that is what the tile shows.
+        let project = space
+            .logo
+            .as_deref()
+            .filter(|_| space.logo_is_project)
+            .and_then(|picture| match self.gx_store_tile_of_picture(picture) {
+                Some(tile) => Some(super::project_tile::ProjectMark::Tile(tile)),
+                None => super::images::sidebar_image(picture)
+                    .map(super::project_tile::ProjectMark::Picture),
+            })
+            .map(|mark| (mark, appearance.light));
         let dragged = SidebarDrag {
             kind: "space",
             id: id.clone(),
@@ -401,6 +428,7 @@ impl GhostexGpuiApp {
                 leading,
                 icon: space.icon.clone(),
                 logo: space.logo.clone(),
+                project: project.clone(),
                 color,
                 background: if space.selected {
                     selected_background
@@ -424,6 +452,7 @@ impl GhostexGpuiApp {
         let icon = super::space_drag::space_tile_mark(
             &space.icon,
             space.logo.as_deref(),
+            project.as_ref(),
             color,
             if has_status { 0.8 } else { 1.0 },
             scale,
@@ -555,7 +584,7 @@ impl GhostexGpuiApp {
         }
         #[cfg(not(ghostex_web))]
         if self.flow_space_has_panel(space_id) {
-            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "flowMenu", "do": "holds", "space": space_id}}));
+            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "spaceHolds", "space": space_id}}));
         }
         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
         // Another workspace's Space shown here hides from this row alone: Hide Here, or Unhide

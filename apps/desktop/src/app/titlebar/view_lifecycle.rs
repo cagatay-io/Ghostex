@@ -1,5 +1,7 @@
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn titlebar_view_mode_for_index(&self, index: u64) -> Option<TitlebarMode> {
@@ -105,7 +107,7 @@ impl GhostexGpuiApp {
             && let Some(surface) = surface
         {
             surface.update(cx, |surface, _| surface.reload());
-        } else {
+        } else if self.view_scope().is_none() {
             self.set_active_mode(mode, window, cx);
         }
         cx.notify();

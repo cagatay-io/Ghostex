@@ -159,6 +159,7 @@ impl GhostexGpuiApp {
             cx.notify();
         }
         self.islands_settings_changed(cx);
+        self.gx_air_settings_changed(cx);
         crate::app::window::remote_screen::window::remote_screen_scrolling_changed(settings, cx);
         let next_snapshot = sidebar_runtime_settings_snapshot_from_shared_settings(settings);
         let Some(next_snapshot) = changed_sidebar_runtime_settings_snapshot(
@@ -211,7 +212,8 @@ impl GhostexGpuiApp {
             .iter()
             .filter(|parked| themed(&parked.slot_key))
             .map(|parked| &parked.owned.surface);
-        for surface in live.chain(parked) {
+        let panes = self.themed_island_view_surfaces(themed);
+        for surface in live.chain(parked).chain(&panes) {
             surface.update(cx, |surface, _| surface.refresh_workarea_theme(light));
         }
         self.refresh_browser_pane_backgrounds(cx);

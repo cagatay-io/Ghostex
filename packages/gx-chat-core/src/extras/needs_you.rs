@@ -14,7 +14,7 @@
 //! to copy; the phone gets the same row in the same change (copy also in the row's long-press
 //! menu), over the air.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/work_cards/dock.rs (`dock_with` adds these rows),
-//! apps/desktop/src/app/native_chat/work_cards.rs (`dock_row`'s command chip),
+//! apps/desktop/src/app/native_chat/work_cards/ (`dock_row`'s command chip),
 //! apps/mobile/app/src/chat/native/cards/WorkCards.tsx (`DockRow`'s command chip).
 
 use serde_json::{json, Value};
@@ -131,7 +131,12 @@ pub fn rows_split(
             .filter_map(Value::as_str)
             .collect();
         let buttons: Vec<Value> = if offered.is_empty() {
-            vec![button("Done")]
+            // A question answered in words has only Reply (`asks_a_question`).
+            if super::work_cards::asks_a_question(title) {
+                Vec::new()
+            } else {
+                vec![button("Done")]
+            }
         } else {
             offered.iter().map(|label| button(label)).collect()
         };

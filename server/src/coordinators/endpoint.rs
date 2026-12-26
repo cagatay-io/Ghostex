@@ -78,6 +78,30 @@ pub fn handle_coordinator_endpoint(
         "/api/readCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
+            // Fast path for the Goal & Instructions and Memory editors, which only need the
+            // coordinator's own record and title and never consume the full thread list,
+            // customization resolution, or compaction/idle scans. Older clients omit
+            // `detailsOnly` and keep receiving the full view unchanged.
+            if params.get("detailsOnly").and_then(Value::as_bool) == Some(true) {
+                let session =
+                    repository.get_session(&coordinator.project_id, &coordinator.session_id)?;
+                return Ok(CoordinatorEndpointOutput {
+                    result: json!({
+                        "coordinator": {
+                            "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
+                            "projectId": coordinator.project_id,
+                            "sessionId": coordinator.session_id,
+                            "title": session.as_ref().map(session_title_of).unwrap_or_default(),
+                            "goal": coordinator.goal,
+                            "instructions": coordinator.instructions,
+                            "memory": coordinator.memory_value(),
+                            "createdAt": coordinator.created_at,
+                        },
+                        "generatedAt": Utc::now().to_rfc3339(),
+                    }),
+                    changed_sessions: Vec::new(),
+                });
+            }
             let mut result = coordinator_view(db, repository, &coordinator)?;
             result["compactionPolicy"] =
                 super::compaction_policy::compaction_handoff_status(db, repository, &key);
@@ -706,7 +730,7 @@ pub fn handle_coordinator_endpoint(
 
 /// CDXC:Coordinators 2026-10-04 WHY:
 /// A coordinator moved on from a follow-up the CLI reported as accepted while it sat unsent in the thread's input box, and the thread waited idle with nobody told. Every message a coordinator hands its thread (`pendingMessage` on the link call that `start-thread`, `agents create` and `agents send` already make) is watched by the supervisor until the thread's transcript records it; if the thread goes idle without it, the coordinator gets an "undelivered" thread report, so a coordinator that ignored the CLI's answer still learns. Ghostex reports instead of resending: a transcript it cannot see yet is not proof the message was lost, and a resent brief makes a thread do the work twice.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (the supervisor's check), server/src/coordinators/delivery.rs (the shared transcript match).
+/// SEE-ALSO: server/src/server/coordinator_runtime/ (the supervisor's check), server/src/coordinators/delivery.rs (the shared transcript match).
 fn watch_pending_message(
     db: &Connection,
     thread_key: &SessionKey,

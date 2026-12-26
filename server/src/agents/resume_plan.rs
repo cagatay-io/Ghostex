@@ -539,7 +539,13 @@ fn resume_input_for(
     let extra_folders = super::extra_folders::launch_extra_folders_opening_db(project);
     let launch_level = super::permission_level::launch_level(settings, project);
     let full_gbot = matches!(target, ResumeTarget::SameSession)
-        && crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
+        && crate::connectors::full_gbot_terminal(
+            project,
+            &runtime_settings,
+            &launch_settings,
+            &agent_config,
+            launch_level,
+        );
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {
@@ -954,7 +960,8 @@ fn with_codex_moved_cwd(family: Option<&str>, session: &Value, command: String) 
 /// saved command was launched with: a `/model` typed in its terminal, or a chat pick on a session
 /// whose account command a pick never rewrote, otherwise came back on the launch model. With
 /// nothing remembered, a command that names a model keeps it, and one that names none starts on
-/// the agent's default (CDXC:AgentProviders 2026-10-07).
+/// the agent's default (CDXC:AgentProviders 2026-10-07). A Hermes conversation brings its own model
+/// back, so its `--resume` drops these flags again (`without_hermes_route_options`).
 fn with_resume_model_pin(
     family: Option<&str>,
     project: &Value,
@@ -1144,7 +1151,8 @@ pub(crate) fn build_agent_resume_command(
             } else {
                 exact_reference.map(|reference| {
                     format!(
-                        "{agent_command} --resume {}",
+                        "{} --resume {}",
+                        without_hermes_route_options(agent_command),
                         quote_shell_double_arg(&reference)
                     )
                 })

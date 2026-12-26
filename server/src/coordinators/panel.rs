@@ -3,7 +3,7 @@
 //!
 //! CDXC:Coordinators 2026-09-30 WHY:
 //! Claude puts an Overview of the threads beside the conversation; Ghostex puts a Threads panel above the coordinator's composer, next to the Subagents and Tasks panels, so it also reaches the web build and the phone (which has no sidebar tree). The supervisor refreshes this cache every tick and republishes the coordinator's chat state when it changed; the frame builders only read the cache, because they run under the stream's emit lock and must not touch the database. Absent on a frame means unchanged (like `appCommands`), so a builder that leaves it out can never blank the panel.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs (refresh and republish), server/src/session_chat_follower/frames.rs and session_chat_read.rs (carry it), packages/gx-chat-core/src/extras/coordinator_threads.rs (the panel).
+//! SEE-ALSO: server/src/server/coordinator_runtime/ (refresh and republish), server/src/session_chat_follower/frames.rs and session_chat_read.rs (carry it), packages/gx-chat-core/src/extras/coordinator_threads.rs (the panel).
 //!
 //! CDXC:Coordinators 2026-10-07 WHY:
 //! A frame carries only a summary: the threads in flight (working, or waiting on an answer or the user's approval) and the `recent` ones (active in the last two hours, which "Show recent" adds; the user's 2026-10-11 decision in the core), the total and a `revision` of the full list. With ~95 threads the whole list was ~30KB on every chat state frame. The full list, resolved threads included, is read once when the user opens the panel's "N more" row (`/api/readCoordinatorThreads`), and read again when the revision moves while it stays open, so every thread stays reachable. The two-hour boundary is decided here on every tick, so a thread ageing out changes the summary and republishes it.
@@ -63,12 +63,57 @@ fn is_recent(active_at: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
         .is_ok_and(|at| now.signed_duration_since(at).num_milliseconds() < RECENT_THREAD_MS)
 }
 
+/// Hashes a `serde_json::Value` recursively without allocating intermediate JSON strings.
+fn hash_json_value(value: &Value, hasher: &mut impl Hasher) {
+    match value {
+        Value::Null => 0_u8.hash(hasher),
+        Value::Bool(flag) => {
+            1_u8.hash(hasher);
+            flag.hash(hasher);
+        }
+        Value::Number(number) => {
+            2_u8.hash(hasher);
+            number.hash(hasher);
+        }
+        Value::String(text) => {
+            3_u8.hash(hasher);
+            text.hash(hasher);
+        }
+        Value::Array(items) => {
+            4_u8.hash(hasher);
+            items.len().hash(hasher);
+            for item in items {
+                hash_json_value(item, hasher);
+            }
+        }
+        Value::Object(entries) => {
+            5_u8.hash(hasher);
+            entries.len().hash(hasher);
+            for (key, value) in entries {
+                key.hash(hasher);
+                hash_json_value(value, hasher);
+            }
+        }
+    }
+}
+
+fn compute_inbox_digest(work: &Value, approvals: &Value, relayed_waits: &Value) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hash_json_value(work, &mut hasher);
+    hash_json_value(approvals, &mut hasher);
+    hash_json_value(relayed_waits, &mut hasher);
+    hasher.finish()
+}
+
 /// One coordinator's cached panel: what frames carry, and what "N more" reads.
 #[derive(PartialEq)]
 struct CachedPanel {
     summary: Value,
     /// `chat_frame_dedupe::digest` of `summary`, worked out once per change.
     summary_digest: u64,
+    /// Digest of `work`, `approvals`, and `relayedWaits` for `inbox_digest`, worked out once per
+    /// change without allocating intermediate JSON strings.
+    inbox_digest: u64,
     /// Every thread, in the panel's order.
     threads: Vec<Value>,
 }
@@ -86,18 +131,10 @@ pub fn cached_thread_rows(key: &SessionKey) -> Vec<Value> {
 /// What of a coordinator's panel its Inbox is made of, as a digest that a thread's own progress
 /// does not move (inbox_list/read.rs); 0 when the session has no panel.
 pub fn inbox_digest(key: &SessionKey) -> u64 {
-    use std::hash::{Hash, Hasher};
     panels()
         .lock()
         .ok()
-        .and_then(|panels| {
-            let summary = &panels.get(key)?.summary;
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            for field in ["work", "approvals", "relayedWaits"] {
-                summary[field].to_string().hash(&mut hasher);
-            }
-            Some(hasher.finish())
-        })
+        .and_then(|panels| panels.get(key).map(|panel| panel.inbox_digest))
         .unwrap_or(0)
 }
 
@@ -150,13 +187,16 @@ fn cached_panel(
         return CachedPanel {
             summary: previous.summary.clone(),
             summary_digest: previous.summary_digest,
+            inbox_digest: previous.inbox_digest,
             threads,
         };
     }
     let mut hasher = DefaultHasher::new();
-    serde_json::to_string(&threads)
-        .unwrap_or_default()
-        .hash(&mut hasher);
+    threads.len().hash(&mut hasher);
+    for thread in &threads {
+        hash_json_value(thread, &mut hasher);
+    }
+    let inbox_digest = compute_inbox_digest(&work, &approvals, &relayed_waits);
     let mut summary = json!({
         "threads": threads
             .iter()
@@ -195,6 +235,7 @@ fn cached_panel(
     CachedPanel {
         summary,
         summary_digest,
+        inbox_digest,
         threads,
     }
 }

@@ -739,6 +739,15 @@ impl NativeChatView {
                 })
             });
         }
+        // Its folder is called "no-project"; the list says what the bar and the sidebar say.
+        for choice in &mut choices {
+            if choice.machines.iter().any(|machine| {
+                app.read(cx)
+                    .gx_store_is_no_project_target(&machine.machine_id, &machine.project_id)
+            }) {
+                choice.label = ghostex_gx_core::NO_PROJECT_NAME.to_owned();
+            }
+        }
         let machines_of = if machines {
             let Some(choice) = self.draft_choice(cx) else {
                 return;
@@ -1010,6 +1019,7 @@ impl NativeChatView {
                         handle: Some(handle),
                         closed_at: None,
                     });
+                    cx.notify();
                 }
                 Err(error) => {
                     chat.draft_project_picker = None;
@@ -1738,6 +1748,11 @@ impl Render for ProjectPickerCard {
             .border_1()
             .border_color(edge)
             .bg(p.menu_surface())
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(px(CARD_RADIUS * s)),
+                p.menu_surface(),
+                p.light,
+            ))
             .font_family(p.font.clone())
             .text_color(p.foreground)
             .capture_key_down(cx.listener(Self::key))

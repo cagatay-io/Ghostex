@@ -43,18 +43,21 @@ pub const SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY: &str = "acpApprovalLevelKept";
 /// GitHub #1835, user answer Q1926 "Follow the level": a Native Antigravity chat kept asking about every command after its project was set to Skip permissions, because the chat had first started on Ask for risky things and its saved level won at every later start (agy without its sandbox, as on Ubuntu 24.04, asks about every command in its own Auto mode). A saved level now counts only when the person picked it (the chat's Mode menu, phone or CLI), when a GBot names it, or when it was carried over from a Terminal-based chat or set to Ask by an agent's switch; every other chat starts on its project's or computer's current level, and its saved level is brought in line before its host starts (`follow_settings_level`). Read-only threads, side chats and GBot API chats still always start in Ask (`resume_plan.rs` `force_ask`).
 pub(crate) fn saved_level_counts(runtime_settings: &Map<String, Value>) -> bool {
     let flag = |key: &str| runtime_settings.get(key).and_then(Value::as_bool) == Some(true);
-    flag(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY)
-        || flag(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY)
-        || runtime_settings
+    if flag(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY) || flag(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY) {
+        return true;
+    }
+    // A GBot that follows the computer names no level (gbots/level.rs).
+    !crate::gbots::chat_follows(runtime_settings)
+        && (runtime_settings
             .get("gbot")
             .and_then(|gbot| gbot.get("botId"))
             .and_then(Value::as_str)
             .is_some_and(|id| !id.trim().is_empty())
-        || runtime_settings
-            .get("gbotHome")
-            .and_then(|home| home.get("approval"))
-            .and_then(Value::as_str)
-            .is_some()
+            || runtime_settings
+                .get("gbotHome")
+                .and_then(|home| home.get("approval"))
+                .and_then(Value::as_str)
+                .is_some())
 }
 
 /// Saves `launched` (the `--approval-level` of the `acp-host` command about to start, `None` for
@@ -849,15 +852,28 @@ const SESSION_CONVERSATION_KEYS: &[&str] = &[
     "agentId",
 ];
 
-/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, who
-/// picked its account, and the mark of Flow's own chat. The first two decide which accounts and
-/// connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
+/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, the
+/// Space it kept, who picked its account, and the mark of Flow's own chat. The first three decide
+/// which accounts and connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
 /// so for a caller that is not one of the user's own devices a create drops them and an update
 /// keeps the stored values, beside `LAUNCH_RUNTIME_KEYS`.
 const FLOW_RUNTIME_KEYS: &[&str] = &[
     crate::flow_lanes::MADE_IN_KEY,
+    crate::flow_lanes::KEPT_KEY,
     crate::accounts::space_pool::PICK_KEY,
     crate::flow_agent::FLOW_CHAT_KEY,
+];
+
+/// The `runtimeSettings` keys only gxserver writes, straight into the row, whoever calls: the
+/// record of a chat's earlier agents (joined_chat/record.rs) and the marks of a chat that gets a
+/// project (project_chat/start.rs, no_project/after_turn.rs), and when the user last wrote to it,
+/// which keeps its work from being slowed (free_computers/slow.rs). An update replaces `runtimeSettings`
+/// whole, so it keeps them as stored, and a create starts without them.
+const GXSERVER_RUNTIME_KEYS: &[&str] = &[
+    crate::joined_chat::record::JOINED_CHAT_KEY,
+    crate::project_chat::PROJECT_CHAT_KEY,
+    crate::no_project::GOES_TO_KEY,
+    crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY,
 ];
 
 /// The launch setting that names the Hermes profile a session starts on
@@ -985,6 +1001,9 @@ pub fn guard_create_session_params(
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
+        for key in GXSERVER_RUNTIME_KEYS {
+            runtime.remove(*key);
+        }
         if !is_user_device {
             // Non-user-device callers may never spoof GBot chat metadata (`gbot` / `gbotHome`),
             // which Non-CLI `launch_plan.rs` reads to raise starting `acpApprovalLevel`.
@@ -1212,12 +1231,16 @@ pub fn guard_update_session_params(
             keep_stored_session_chat_prompt(stored_runtime, incoming_runtime);
             // Always keep the stored `acpApprovalLevel` (and whether the user picked it or Ghostex
             // must keep it) so `/api/updateSession` cannot diverge from
-            // `acp::channel::set_approval_level`.
+            // `acp::channel::set_approval_level`, and what only gxserver writes.
             for key in [
                 SESSION_ACP_APPROVAL_LEVEL_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
-            ] {
+            ]
+            .iter()
+            .chain(GXSERVER_RUNTIME_KEYS)
+            .copied()
+            {
                 match stored_runtime.and_then(|m| m.get(key)) {
                     Some(val) => {
                         incoming_runtime.insert(key.to_string(), val.clone());

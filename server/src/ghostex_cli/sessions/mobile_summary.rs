@@ -1,3 +1,4 @@
+use ghostex_gx_core::{order_projects_with_worktrees, ProjectOrderItem};
 use serde_json::{json, Map, Value};
 
 use crate::ghostex_cli::args::Flags;
@@ -70,6 +71,36 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     mobile_session_list_with_preview(result, settings, false)
 }
 
+/// `projects` as the computer's sidebar lists them while it has no saved order.
+///
+/// CDXC:Projects 2026-12-25 WHY: a phone lists the projects that `workspaceGroups.projectOrder` does not name in the order they come here. gxserver lists projects by their last change, so any change to a project moved it to the top of the phone's list, while the computer's sidebar has what Home holds first (`at_home` in packages/gx-core/src/sidebar_view/assemble.rs), then the others by pin, favorite and name, each worktree under its project (`order_sidebar_projects` in projects.rs there). Ordering here gives every phone version the computer's order.
+fn in_sidebar_order(mut projects: Vec<&Value>) -> Vec<&Value> {
+    projects.sort_by_cached_key(|project| {
+        let at_home = crate::chief::presents_as_home(project)
+            || crate::chief::is_help_home_project(project)
+            || crate::no_project::is_no_project_project(project);
+        (!at_home, crate::presentation::project_sort_key(project))
+    });
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
+    let items: Vec<ProjectOrderItem> = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| ProjectOrderItem {
+            order_id: index.to_string(),
+            project_id: text(project.get("projectId")).unwrap_or_default(),
+            parent_project_id: text(
+                project
+                    .pointer("/worktreeJson/parentProjectId")
+                    .or_else(|| project.pointer("/worktree/parentProjectId")),
+            ),
+        })
+        .collect();
+    order_projects_with_worktrees(&items)
+        .iter()
+        .filter_map(|item| projects.get(item.order_id.parse::<usize>().ok()?).copied())
+        .collect()
+}
+
 pub(super) fn mobile_session_list_with_preview(
     result: &Value,
     settings: &Map<String, Value>,
@@ -90,9 +121,11 @@ pub(super) fn mobile_session_list_with_preview(
             .get("projects")
             .and_then(Value::as_array)
             .map(|list| {
-                list.iter()
-                    .filter(|project| is_active_gxserver_inventory_project(project))
-                    .collect()
+                in_sidebar_order(
+                    list.iter()
+                        .filter(|project| is_active_gxserver_inventory_project(project))
+                        .collect(),
+                )
             });
     let active_project_ids: Option<std::collections::HashSet<String>> =
         projects.as_ref().map(|list| {
@@ -269,10 +302,15 @@ pub(super) fn mobile_session_list_with_preview(
     {
         map.insert("unifiedSessionOrder".to_string(), json!(order));
     }
-    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual (the default is Recent activity); an older phone ignores it and keeps Recent.
+    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual, which is also what an unsaved order is once this computer's rows are numbered for it (server/src/session_order_start.rs); the phone reads a missing one as Recent, and an older phone ignores it and keeps Recent.
+    let unsaved_order = result
+        .pointer("/capabilities/manualSessionOrder")
+        .and_then(Value::as_bool)
+        .and_then(|ready| ready.then_some("manual"));
     if let Some(order) = settings
         .get("projectSessionOrder")
         .and_then(Value::as_str)
+        .or(unsaved_order)
         .filter(|order| matches!(*order, "alphabetical" | "created" | "manual"))
     {
         map.insert("projectSessionOrder".to_string(), json!(order));

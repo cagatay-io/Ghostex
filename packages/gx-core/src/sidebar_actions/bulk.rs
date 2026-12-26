@@ -434,46 +434,46 @@ pub(super) fn is_inactive(row: &ghostex_gx_protocol::PresentationSession) -> boo
         && row.coordinator_thread_state.as_deref() != Some("working")
 }
 
-/// Whether `row` is a coordinator with work left under it: a thread, also one of a coordinator
-/// that is its thread, works, waits on the user, runs a background shell or stands still with a red
-/// dot (`blockedSince`). True as well for any chat that stands still itself.
+/// Whether work is left under `row`: a thread of its or a subworker it opened, or one under those,
+/// works, waits on the user, runs a background process or stands still with a red dot
+/// (`blockedSince`). True as well for any chat that stands still itself.
 ///
-/// CDXC:SessionSleep 2026-12-24 WHY: Closing a coordinator closes everything under it, so a quiet one is not inactive while something still runs or waits there, and closing a stopped chat drops the card that continues it. The thread state alone does not tell: it calls a thread quiet while only a background shell runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only that state is known here. Close and Sleep on the row itself still go through.
-/// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule), server/src/coordinators/sleep_threads.rs (this test's twin for the phone).
+/// CDXC:SessionSleep 2026-12-27 DECISION:
+/// User, asked whether Close Inactive and Sleep Inactive leave a coordinator alone while something runs under it (and chats that stopped with a red dot): "yea it should leave coordinator that has working workers or sub workers alone for sure. working or has bg process then let's please leave it".
+/// The thread state alone does not tell: it calls a thread quiet while only a background process runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only `coordinator_remote_threads` is known here. Closing a stopped chat would drop the card that continues it. Close and Sleep on the row itself still go through.
+/// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule), server/src/coordinators/sleep_threads.rs (this test's twin in gxserver), apps/mobile/app/src/screens/sessions-screen/inactive-sessions.ts (the phone's).
 pub(crate) fn has_busy_threads(
     core: &Core,
     machine: &MachineId,
     row: &ghostex_gx_protocol::PresentationSession,
 ) -> bool {
-    let is_coordinator = |row: &ghostex_gx_protocol::PresentationSession| {
-        row.coordinator_role.as_deref() == Some("coordinator")
-    };
     let active = |state: Option<&str>| matches!(state, Some("working" | "waiting"));
     let Some(loaded) = core.presentation().loaded_live(machine) else {
         return false;
     };
-    let mut coordinators = vec![row];
+    let mut openers = vec![row];
     let mut next = 0;
-    while let Some(row) = coordinators.get(next).copied() {
+    while let Some(row) = openers.get(next).copied() {
         next += 1;
         if row.blocked_since.is_some() && row.lifecycle_state != LifecycleState::Stopped {
             return true;
         }
-        if !is_coordinator(row) {
-            continue;
-        }
         let mut remote = row.coordinator_remote_threads.iter().flatten();
-        if remote.any(|thread| active(thread.thread_state.as_deref())) {
+        if remote.any(|thread| thread.background_work || active(thread.thread_state.as_deref())) {
             return true;
         }
-        let coordinator = SessionKey {
+        // Only these have rows under them, so the others never walk the list.
+        if row.coordinator_role.as_deref() != Some("coordinator") && !row.is_lead {
+            continue;
+        }
+        let opener = SessionKey {
             machine: machine.clone(),
             project_id: row.project_id.clone(),
             session_id: row.session_id.clone(),
         };
         for thread in loaded
             .server_sessions()
-            .filter(|thread| is_thread_of(thread, &coordinator))
+            .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
         {
             // Of the sleeping rows only a coordinator's still counts what waits on the user.
             if thread.has_question() {
@@ -487,8 +487,8 @@ pub(crate) fn has_busy_threads(
             {
                 return true;
             }
-            if !coordinators.iter().any(|seen| std::ptr::eq(*seen, thread)) {
-                coordinators.push(thread);
+            if !openers.iter().any(|seen| std::ptr::eq(*seen, thread)) {
+                openers.push(thread);
             }
         }
     }
@@ -569,11 +569,20 @@ fn is_thread_of(row: &ghostex_gx_protocol::PresentationSession, coordinator: &Se
         && !(row.session_id == coordinator.session_id && row.project_id == coordinator.project_id)
 }
 
+/// Whether an agent in the session `opener` opened `row` (server/src/agents/subworker_links/).
+fn is_subworker_of(row: &ghostex_gx_protocol::PresentationSession, opener: &SessionKey) -> bool {
+    row.is_subworker
+        && row.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+        && row.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+        && !(row.session_id == opener.session_id && row.project_id == opener.project_id)
+}
+
 /// An orchestrator's threads that pass a test, in the daemon's own array order (see
 /// `project_rows`). Threads live on the orchestrator's machine but may be in any of its projects.
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
-/// User: "right click on orchestrator and sleep", "Should just be sleep inactive not park". An orchestrator row's menu offers Sleep Inactive Threads, which sleeps the orchestrator's own threads that the project menu's Sleep Inactive would sleep (`is_inactive`: awake, not working, not waiting on a question or approval, no background work; and not `has_busy_threads`: no red dot, nothing left under it). The orchestrator itself, its threads' own threads and every other session are left alone, and nothing is parked.
+/// User: "right click on orchestrator and sleep", "Should just be sleep inactive not park". An orchestrator row's menu offers Sleep Inactive Threads, which sleeps the orchestrator's own threads that the project menu's Sleep Inactive would sleep (`is_inactive`: awake, not working, not waiting on a question or approval, no background work). The orchestrator itself, its threads' own threads and every other session are left alone, and nothing is parked.
+/// User, 2026-12-27: "leave coordinator that has working workers or sub workers alone for sure" (`has_busy_threads`), so a thread with work left under it, or stopped with a red dot, is left alone here too.
 /// SEE-ALSO: sidebar_menu/session.rs (the row), sidebar_menu/menus.rs (`coordinators_with_inactive_threads` decides whether it is enabled).
 pub(crate) fn coordinator_thread_keys(
     core: &Core,

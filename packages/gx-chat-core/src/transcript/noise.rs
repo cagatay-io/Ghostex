@@ -1061,6 +1061,9 @@ pub fn may_suppress_turn(role: &ChatRole) -> bool {
 
 /// Which marker, status row, or nothing a turn renders as.
 pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn> {
+    if crate::transcript::published_pages::is_asked_place(message) {
+        return Some(SuppressedTurn::Hidden);
+    }
     if !may_suppress_turn(&message.role) {
         return None;
     }
@@ -1233,6 +1236,11 @@ fn command_setting_label(text: &str) -> Option<String> {
         return Some(format!("Set effort level to {}", effort_label(&effort)));
     }
     fast_mode_set_by_command_output(text).map(|fast_mode| format!("Fast mode {fast_mode}"))
+}
+
+/// The model a "Set model to …" output names, or `None` for any other output.
+pub(crate) fn model_named_by_output(text: &str) -> Option<String> {
+    model_set_by_command_output(text).map(|output| shown_model_name(&output.model))
 }
 
 /// The model a "Set model to …" line names, as the chat box's model pill names it

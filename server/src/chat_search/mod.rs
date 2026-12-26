@@ -4,8 +4,8 @@
 //!
 //! gxserver holds no messages of its own: a chat is the agent's transcript file, which the chat
 //! reads through the agent's decoder. The indexer (`indexer.rs`) reads each session's transcript
-//! with that same decoder, only the bytes it grew by, and keeps the words in a trigram FTS5 index
-//! in its own database in the state folder (`store.rs`). A query (`query.rs`) reads the newest
+//! with that same decoder, only the bytes it grew by, and keeps the words in FTS5 indexes in its own
+//! database in the state folder (`store.rs`, `rebuild.rs`), folded as `fold.rs` says. A query (`query.rs`) reads the newest
 //! matching messages and returns one result per chat, each with a snippet.
 //!
 //! CDXC:Sessions 2026-11-27 DECISION:
@@ -17,24 +17,32 @@
 //! SEE-ALSO: server/src/session_chat_open_questions.rs (the same transcript resolution and
 //! incremental reads), server/src/ghostex_cli/sessions/search.rs (`ghostex sessions search`).
 
+mod fold;
 mod indexer;
+mod preview;
 mod query;
+mod rebuild;
 mod store;
 
+use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Condvar, Mutex, OnceLock,
+    Arc, Condvar, Mutex, OnceLock, PoisonError,
 };
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
 /// `/api/searchChats`: `ghostex sessions search`. The Sessions search asks through
 /// `/api/listPreviousSessions` with `chatSearch` (`matches_for_sessions_list`).
 pub(crate) const SEARCH_ENDPOINT: &str = "/api/searchChats";
+
+/// `/api/readChatPreview`: the messages the search's preview shows (preview.rs).
+pub(crate) const PREVIEW_ENDPOINT: &str = "/api/readChatPreview";
 
 /// CDXC:Sessions 2026-11-27 WHY:
 /// The Sessions search (desktop and phone) matches what was said in each chat, so the index starts
@@ -146,7 +154,47 @@ fn reader(state: &AppState) -> &'static Mutex<Option<Connection>> {
     reader
 }
 
-/// Answers `/api/searchChats`: `{ query, projectId?, limit? }` to `{ results, terms, index,
+/// Runs `swap` while no search has the index open, and the next one opens it again.
+fn while_no_search_reads<T>(state: &AppState, swap: impl FnOnce() -> T) -> T {
+    let mut slot = reader(state)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = None;
+    swap()
+}
+
+/// Set by `ghostex sessions search`: a coordinator's workers are searched too.
+pub(crate) const WITH_WORKERS_PARAM: &str = "withWorkers";
+
+/// How long the sessions a search leaves out are kept. A search runs at every key press, and reading
+/// them again for each took longer than most searches; a client also drops the workers it knows.
+const LEFT_OUT_KEPT_FOR: Duration = Duration::from_secs(5);
+
+/// The sessions a search leaves out (`ThreadSessions::left_out_of_search`). Everyone who does not ask
+/// for the workers gets none, so phones and desktops from before this stop showing them as well.
+fn left_out(paths: &GxserverPaths, domain: &Connection) -> Arc<HashSet<(String, String)>> {
+    type Kept = (Instant, std::path::PathBuf, Arc<HashSet<(String, String)>>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    // Held while reading, so key presses that come meanwhile wait for the one read.
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((at, file, sessions)) = kept.as_ref() {
+        if at.elapsed() < LEFT_OUT_KEPT_FOR && *file == paths.state_db_file {
+            return sessions.clone();
+        }
+    }
+    let Ok(sessions) = crate::coordinators::ThreadSessions::all_left_out_of_search(domain) else {
+        return Default::default();
+    };
+    let sessions = Arc::new(sessions);
+    *kept = Some((
+        Instant::now(),
+        paths.state_db_file.clone(),
+        sessions.clone(),
+    ));
+    sessions
+}
+
+/// Answers `/api/searchChats`: `{ query, projectId?, limit?, withWorkers? }` to `{ results, terms, index,
 /// tookMs }`. Each result names the session it opens (`projectId`, `sessionId`, `title`,
 /// `lifecycleState`, `agentId`), the message (`messageId`, `messageAtMs`, `source`: `user` or
 /// `assistant`), a one-line `snippet` that starts near the match, how many of the newest
@@ -182,6 +230,11 @@ pub(crate) fn search(
         project_id,
         limit,
         outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
+        left_out: if params.get(WITH_WORKERS_PARAM).and_then(Value::as_bool) == Some(true) {
+            Default::default()
+        } else {
+            left_out(&state.paths, domain)
+        },
     };
     let results = match reader(state).lock() {
         Ok(slot) => slot
@@ -192,10 +245,33 @@ pub(crate) fn search(
     };
     json!({
         "results": results,
-        "terms": query::terms(&request.text),
+        "terms": ghostex_gx_core::text_search::terms(&request.text),
         "index": index_status(),
         "tookMs": started.elapsed().as_secs_f64() * 1000.0,
     })
+}
+
+/// Answers `/api/readChatPreview` (preview.rs). A chat with nothing in the index yet answers no
+/// messages. Blocking.
+pub(crate) fn preview(
+    state: &Arc<AppState>,
+    domain: &Connection,
+    params: &Map<String, Value>,
+) -> Value {
+    let id = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+    let shown = query::session_is_shown(
+        domain,
+        id("projectId"),
+        id("sessionId"),
+        crate::agent_data_access::outside_chats_allowed(&state.paths),
+    );
+    let found = match reader(state).lock() {
+        Ok(slot) if shown => slot
+            .as_ref()
+            .and_then(|index| preview::read(index, params).ok().flatten()),
+        _ => None,
+    };
+    found.unwrap_or_else(|| json!({ "messages": [], "earlier": false, "later": false }))
 }
 
 /// The chats whose words match a Sessions list query, for `/api/listPreviousSessions` with
@@ -230,6 +306,7 @@ pub(crate) fn matches_for_sessions_list(
             .map(str::to_string),
         limit: query::MAX_LIMIT,
         outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
+        left_out: left_out(&state.paths, domain),
     };
     let Ok(slot) = reader(state).lock() else {
         return Vec::new();

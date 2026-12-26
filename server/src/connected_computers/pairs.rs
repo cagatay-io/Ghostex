@@ -2,13 +2,23 @@
 //! Q2061, direct with the main computer as backup. Each computer's owner
 //! authorizes the same pair. The main computer copies encrypted bytes only.
 //! A pair never turns into an SSH login, an owner token or a chain of relays.
+//!
+//! CDXC:RemotePairing 2026-12-26 DECISION:
+//! User, of their phone (W928, "Yes, one approval for all"): "i want my phone to access all the
+//! machines without needing to pair with each machine. just pairing with one of those in the mesh
+//! should be enough." So a phone the owner's app let in gets on every computer of the mesh what a
+//! paired phone has, a sign-in over SSH included (packages/pair-route/src/phones.rs). The rule
+//! above stays as it is for the computers: they still get no sign-in and no owner token on each
+//! other.
 use super::{registry, relay};
 use crate::{
     paths::GxserverPaths,
     security::{Principal, SecurityState},
 };
 use anyhow::{bail, ensure, Context, Result};
-use ghostex_pair_route::{Connections, End, Handler, Identity, NoAnswer, Pair, Permit, RevokeKind};
+use ghostex_pair_route::{
+    easy, Connections, End, Handler, Identity, NoAnswer, Pair, Permit, Recorded, RevokeKind, Ways,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -319,15 +329,55 @@ pub(super) fn saved_access_permits(
     !off && access_permitted(paths, server_id, None, recovery, &known)
 }
 
-/// This computer as the pair listener names it, with the listener up.
+/// This computer as the pair listener names it, with the listener up. One without Tailscale gets a
+/// stand-in for its address ([`easy::stand_in_address`]): the others come through its Easy Connect
+/// door. It gets its Tailscale address here once it has one.
 pub(super) fn local_node(
     paths: &GxserverPaths,
     server: &str,
 ) -> Result<(String, std::net::SocketAddr)> {
-    start(paths, server)?;
+    start_anywhere(paths, server, true)?;
+    let without = |state: &State| easy::no_tailscale(state.data.me.address.ip());
+    if node().as_ref().is_some_and(without) {
+        if let Some(ip) = this_tailnet_ip().filter(|ip| tailnet(*ip)) {
+            let mut guard = node();
+            let state = guard.as_mut().context("Pair state unavailable.")?;
+            if without(state) {
+                state.data.me.address.set_ip(ip);
+                save(&state.path, &state.data)?;
+            }
+        }
+    }
     let guard = node();
     let me = &guard.as_ref().context("Pair state unavailable.")?.data.me;
     Ok((me.name.clone(), me.address))
+}
+
+/// Where this computer's pair listener is on Tailscale now, if it has Tailscale.
+pub(super) fn tailscale_address() -> Option<std::net::SocketAddr> {
+    let mut address = node().as_ref()?.data.me.address;
+    if easy::no_tailscale(address.ip()) {
+        address.set_ip(this_tailnet_ip().filter(|ip| tailnet(*ip))?);
+    }
+    Some(address)
+}
+
+/// Where this computer's pair listener can be reached over Tailscale right now, asked anew.
+/// `Err` when Tailscale didn't say, or while it is there and the listener isn't: that one starts
+/// when this computer is connected for the first time.
+pub(super) fn tailscale_now() -> std::result::Result<Option<std::net::SocketAddr>, ()> {
+    let port = node().as_ref().map(|state| state.data.me.address.port());
+    match (tailnet_ip_now()?.filter(|ip| tailnet(*ip)), port) {
+        (Some(ip), Some(port)) => Ok(Some(std::net::SocketAddr::new(ip, port))),
+        (Some(_), None) => Err(()),
+        (None, _) => Ok(None),
+    }
+}
+
+/// What the pair listener does, for the listener behind this computer's Easy Connect door.
+pub(super) fn incoming() -> (impl Handler, Option<Arc<Connections>>) {
+    let connections = node().as_ref().map(|state| state.connections.clone());
+    (Incoming, connections)
 }
 
 pub(super) fn close_link(id: &Id) {
@@ -364,6 +414,25 @@ pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str
         })
         .unwrap_or(false)
 }
+/// The server ids of the computers saved and turned on in this computer's settings. `None` when one of them has none
+/// yet (the desktop app records it once it has connected there): any computer asked about could be that one, and a
+/// phone must not say a direction is missing when it is made.
+pub(super) fn saved_server_ids(paths: &GxserverPaths) -> Option<Vec<String>> {
+    crate::shared_settings_file::read_shared_settings(paths)
+        .as_ref()
+        .and_then(|settings| settings["remoteMachines"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|machine| machine["disabled"].as_bool() != Some(true))
+        .map(|machine| {
+            machine["computerServerId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        })
+        .collect()
+}
+
 fn file(paths: &GxserverPaths) -> PathBuf {
     paths.root_dir.join("pairing").join("approved-pairs.json")
 }
@@ -376,9 +445,20 @@ pub(super) fn tailnet(ip: IpAddr) -> bool {
 /// The address this computer listens on for its pairs.
 #[cfg(not(test))]
 fn this_tailnet_ip() -> Option<IpAddr> {
-    crate::remote_access::read_tailscale_status()
-        .ip
-        .and_then(|s| s.parse::<IpAddr>().ok())
+    tailnet_ip_now().ok().flatten()
+}
+#[cfg(not(test))]
+fn tailnet_ip_now() -> std::result::Result<Option<IpAddr>, ()> {
+    let status = crate::remote_access::read_tailscale_status();
+    let ip = status.ip.and_then(|s| s.parse::<IpAddr>().ok());
+    match ip {
+        None if status.running || status.probe_error.is_some() => Err(()),
+        ip => Ok(ip),
+    }
+}
+#[cfg(test)]
+fn tailnet_ip_now() -> std::result::Result<Option<IpAddr>, ()> {
+    Ok(this_tailnet_ip())
 }
 /// The tests open real connections between pairs, and a computer without Tailscale (a contributor's,
 /// GitHub's) has no tailnet address to open them on.
@@ -495,7 +575,18 @@ pub(crate) fn restore(paths: &GxserverPaths, server: &str) {
         );
     }
 }
+const NO_TAILSCALE: &str = "Connect your computers to Tailscale first.";
+
+/// Approved pairs reach each other over Tailscale only.
 fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
+    start_anywhere(paths, server, false)?;
+    let guard = node();
+    let me = guard.as_ref().map(|state| state.data.me.address.ip());
+    ensure!(!me.is_some_and(easy::no_tailscale), NO_TAILSCALE);
+    Ok(())
+}
+
+fn start_anywhere(paths: &GxserverPaths, server: &str, without_tailscale: bool) -> Result<()> {
     let _guard = INIT.lock().unwrap_or_else(|e| e.into_inner());
     let path = file(paths);
     if let Some(state) = node().as_ref() {
@@ -535,14 +626,19 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
             (data, listener)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let ip = this_tailnet_ip()
-                .filter(|ip| tailnet(*ip))
-                .context("Connect your computers to Tailscale first.")?;
-            let listener = TcpListener::bind((ip, 0))
-                .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
-            let address = listener
-                .local_addr()
-                .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
+            let (listener, address) = match this_tailnet_ip().filter(|ip| tailnet(*ip)) {
+                Some(ip) => {
+                    let listener = TcpListener::bind((ip, 0)).map_err(|_| {
+                        anyhow::anyhow!("Could not start the computer pair listener.")
+                    })?;
+                    let address = listener.local_addr().map_err(|_| {
+                        anyhow::anyhow!("Could not start the computer pair listener.")
+                    })?;
+                    (Some(listener), address)
+                }
+                None if without_tailscale => (None, easy::stand_in_address()?),
+                None => bail!(NO_TAILSCALE),
+            };
             let me = LocalNode {
                 server_id: server.to_owned(),
                 name: super::this_computer_name(),
@@ -557,11 +653,10 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
                 known_machines: Default::default(),
             };
             save(&path, &data)?;
-            (data, Some(listener))
+            (data, listener)
         }
         Err(_) => bail!("Could not read saved computer pairs."),
     };
-    let address = data.me.address;
     let connections = Arc::new(Connections::default());
     *node() = Some(State {
         path,
@@ -575,7 +670,8 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
         .spawn(move || {
             let mut first = listener;
             loop {
-                if let Some(socket) = first.take().or_else(|| TcpListener::bind(address).ok()) {
+                let bind = || TcpListener::bind(tailscale_address()?).ok();
+                if let Some(socket) = first.take().or_else(bind) {
                     let _ = ghostex_pair_route::listen_with_connections(
                         socket,
                         Arc::new(Incoming),
@@ -1530,6 +1626,7 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         backup,
         "Agent access is off on the other computer. Open Devices there to change it.",
         "The pair did not answer. Check Approved pairs on both computers and the backup computer.",
+        &Recorded,
     )
 }
 
@@ -1552,6 +1649,7 @@ pub(super) fn exchange_call(
     backup: bool,
     access_off: &str,
     no_answer: &'static str,
+    ways: &dyn Ways,
 ) -> Result<Reply> {
     ensure!(
         allowed(path),
@@ -1563,18 +1661,55 @@ pub(super) fn exchange_call(
         body: body.to_vec(),
         bytes: true,
     })?;
+    // Validate size locally before opening TLS or classifying failures as peer unreachability.
+    ensure!(
+        request.len() <= ghostex_pair_route::MESSAGE_LIMIT,
+        "Pair message too large"
+    );
+    let peer_server_id = pair
+        .ends
+        .iter()
+        .find(|end| *end != &me.public)
+        .map(|end| end.server_id.clone());
+    let started_epoch = peer_server_id.as_deref().map_or(0, |peer| {
+        super::reachability::route_recovery_epoch(peer, super::reachability::Route::Pair)
+    });
     let pair = for_tests_block_direct(pair, me)?;
-    let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup) {
-        Ok(result) => result,
-        Err(e) if e.is::<ghostex_pair_route::AccessOff>() => return access_off_reply(access_off),
+    let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup, ways) {
+        Ok(result) => {
+            if let Some(peer) = peer_server_id.as_deref() {
+                super::reachability::record_success(peer, super::reachability::Route::Pair);
+            }
+            result
+        }
+        Err(e) if e.is::<ghostex_pair_route::AccessOff>() => {
+            // Peer answered with AccessOff: it is reachable, so never enter offline cooldown.
+            if let Some(peer) = peer_server_id.as_deref() {
+                super::reachability::record_success(peer, super::reachability::Route::Pair);
+            }
+            return access_off_reply(access_off);
+        }
         Err(e) => {
+            // Only positively identified transport I/O failures (never `NoAnswer` after reach,
+            // nor local validation / certificate mismatch errors) open offline cooldown.
+            if e.downcast_ref::<NoAnswer>().is_none()
+                && e.chain().any(|cause| cause.is::<std::io::Error>())
+            {
+                if let Some(peer) = peer_server_id.as_deref() {
+                    super::reachability::record_transport_failure(
+                        peer,
+                        super::reachability::Route::Pair,
+                        started_epoch,
+                    );
+                }
+            }
             let why = no_answer_message(&e, no_answer);
             return Err(e.context(why));
         }
     };
     #[cfg(test)]
     println!("TRANSPORT {route:?}");
-    let _ = route;
+    ways.went(route);
     super::link_wire::read(&reply)
 }
 
@@ -1708,6 +1843,12 @@ impl Handler for Incoming {
     fn mesh(&self, id: &Id, _sender: &str, message: Vec<u8>) -> Result<Vec<u8>> {
         super::mesh::answer(id, &message)
     }
+    fn is_at(&self, _id: &Id, address: std::net::SocketAddr, source: IpAddr) -> bool {
+        address.ip() == source || super::mesh::moved_to(address, source)
+    }
+    fn ways_to(&self, id: &Id, to: usize) -> Box<dyn Ways> {
+        super::mesh::ways_to(id, to).map_or(Box::new(Recorded), |ways| Box::new(ways))
+    }
     fn lookup(&self, id: &Id) -> Option<(Pair, Permit)> {
         if super::mesh::is_mesh_link(id) {
             return super::mesh::lookup(id);
@@ -1763,6 +1904,8 @@ impl Handler for Incoming {
         Ok(())
     }
     fn handle(&self, id: &Id, sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
+        // Mutual TLS already authenticated `sender`: receiving a call proves the peer is reachable.
+        super::reachability::record_success(sender, super::reachability::Route::Pair);
         let call: Call = serde_json::from_slice(&request)?;
         let permitted = if super::mesh::is_mesh_link(id) {
             super::mesh::authorizes(id, sender).is_some()

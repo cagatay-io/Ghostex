@@ -112,6 +112,7 @@ use crate::{
 use axum::http::Request;
 
 pub(crate) mod accounts_http;
+pub(crate) mod after_approval;
 pub(crate) mod agent_cli_http;
 pub mod agent_http;
 mod agent_message_delivery_runtime;
@@ -121,9 +122,11 @@ mod app_state;
 mod autopilot_answers;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
+mod autopilot_command_prose;
 mod autopilot_folder_access;
 mod autopilot_github_check;
 mod autopilot_hard_limits;
+pub(crate) use autopilot_hard_limits::names_person_step;
 mod autopilot_http;
 mod autopilot_judge;
 mod autopilot_limit_words;
@@ -158,12 +161,14 @@ mod coordinator_work_menu;
 mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
+pub(crate) use coordinator_compaction::v2_compaction_thresholds;
 pub(crate) use coordinator_remote_runtime::{
-    deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
+    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+mod coordinator_upkeep;
 pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
@@ -227,7 +232,6 @@ pub(crate) use agent_default_model_menu::{
 pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
-pub(crate) use coordinator_runtime::notify_after_approval_for_session;
 pub(crate) use coordinator_work_menu::{
     handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };

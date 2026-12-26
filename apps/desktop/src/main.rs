@@ -38,6 +38,8 @@ mod linux_hyprland;
 #[cfg(any(target_os = "linux", test))]
 mod linux_updater;
 #[cfg(target_os = "linux")]
+mod linux_x11_round_window;
+#[cfg(target_os = "linux")]
 mod linux_x11_scale;
 mod navigation_history;
 mod notification_feed;
@@ -70,100 +72,103 @@ mod windows_updater;
 #[cfg(any(target_os = "windows", test))]
 mod windows_url_scheme;
 
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::env;
-use std::fs;
-use std::ops::Range;
-use std::path::Path;
-use std::path::PathBuf;
-use std::process::Child;
-use std::process::Command;
-use std::process::Stdio;
-use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
-use std::thread;
-use std::time::Duration;
-use std::time::Instant;
-use std::time::SystemTime;
+/// What every file of the app may use without naming it. The app's own parts are not in here on purpose: see the note on narrow imports in ai/local-start-performance.md.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use crate::cef::CefBrowser;
+    pub(crate) use anyhow::Result;
+    pub(crate) use futures::StreamExt as _;
+    pub(crate) use futures::channel::mpsc;
+    pub(crate) use gpui::Action;
+    pub(crate) use gpui::AnyElement;
+    pub(crate) use gpui::App;
+    pub(crate) use gpui::AppContext as _;
+    pub(crate) use gpui::Bounds;
+    pub(crate) use gpui::ClipboardEntry;
+    pub(crate) use gpui::ClipboardItem;
+    pub(crate) use gpui::ContentMask;
+    pub(crate) use gpui::DismissEvent;
+    pub(crate) use gpui::Element;
+    pub(crate) use gpui::ElementId;
+    pub(crate) use gpui::Entity;
+    pub(crate) use gpui::FocusHandle;
+    pub(crate) use gpui::Focusable as _;
+    pub(crate) use gpui::FontWeight;
+    pub(crate) use gpui::GlobalElementId;
+    pub(crate) use gpui::Hitbox;
+    pub(crate) use gpui::Hsla;
+    pub(crate) use gpui::Image;
+    pub(crate) use gpui::InteractiveElement as _;
+    pub(crate) use gpui::IntoElement;
+    pub(crate) use gpui::KeyBinding;
+    pub(crate) use gpui::KeyDownEvent;
+    pub(crate) use gpui::Keystroke;
+    pub(crate) use gpui::LayoutId;
+    pub(crate) use gpui::MouseButton;
+    pub(crate) use gpui::MouseDownEvent;
+    pub(crate) use gpui::MouseUpEvent;
+    pub(crate) use gpui::ParentElement as _;
+    pub(crate) use gpui::Pixels;
+    pub(crate) use gpui::Point;
+    pub(crate) use gpui::Render;
+    pub(crate) use gpui::ScrollDelta;
+    pub(crate) use gpui::ScrollHandle;
+    pub(crate) use gpui::Size;
+    pub(crate) use gpui::StatefulInteractiveElement as _;
+    pub(crate) use gpui::Style;
+    pub(crate) use gpui::Styled as _;
+    pub(crate) use gpui::Window;
+    pub(crate) use gpui::WindowBounds;
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) use gpui::WindowControlArea;
+    pub(crate) use gpui::WindowOptions;
+    pub(crate) use gpui::canvas;
+    pub(crate) use gpui::div;
+    pub(crate) use gpui::point;
+    pub(crate) use gpui::prelude::FluentBuilder as _;
+    pub(crate) use gpui::px;
+    pub(crate) use gpui::relative;
+    pub(crate) use gpui::rgb;
+    pub(crate) use gpui::rgba;
+    pub(crate) use gpui::size;
+    pub(crate) use gpui::svg;
+    pub(crate) use gpui_component::Root;
+    pub(crate) use gpui_component::h_flex;
+    pub(crate) use gpui_component::menu::PopupMenu;
+    pub(crate) use gpui_component::scroll::Scrollbar;
+    pub(crate) use gpui_component::v_flex;
+    pub(crate) use raw_window_handle::HasWindowHandle as _;
+    pub(crate) use raw_window_handle::RawWindowHandle;
+    pub(crate) use std::cell::RefCell;
+    pub(crate) use std::collections::HashMap;
+    pub(crate) use std::collections::HashSet;
+    pub(crate) use std::env;
+    pub(crate) use std::fs;
+    pub(crate) use std::ops::Range;
+    pub(crate) use std::path::Path;
+    pub(crate) use std::path::PathBuf;
+    pub(crate) use std::process::Child;
+    pub(crate) use std::process::Command;
+    pub(crate) use std::process::Stdio;
+    pub(crate) use std::rc::Rc;
+    pub(crate) use std::sync::Arc;
+    pub(crate) use std::sync::atomic::AtomicBool;
+    pub(crate) use std::sync::atomic::AtomicU64;
+    pub(crate) use std::sync::atomic::Ordering;
+    pub(crate) use std::thread;
+    pub(crate) use std::time::Duration;
+    pub(crate) use std::time::Instant;
+    pub(crate) use std::time::SystemTime;
+    #[cfg(target_os = "windows")]
+    pub(crate) use windows_sys::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+    #[cfg(target_os = "windows")]
+    pub(crate) use windows_sys::Win32::Security::Cryptography::BCryptGenRandom;
+}
+#[allow(unused_imports)]
+pub(crate) use prelude::*;
 
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
-use std::cell::RefCell;
-
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::Security::Cryptography::BCryptGenRandom;
-
-use anyhow::Result;
-use cef::CefBrowser;
-use futures::StreamExt as _;
-use futures::channel::mpsc;
-use gpui::Action;
-use gpui::AnyElement;
-use gpui::App;
-use gpui::AppContext as _;
-use gpui::Bounds;
-use gpui::ClipboardEntry;
-use gpui::ClipboardItem;
-use gpui::ContentMask;
-use gpui::DismissEvent;
-use gpui::Element;
-use gpui::ElementId;
-use gpui::Entity;
-use gpui::FocusHandle;
-use gpui::Focusable as _;
-use gpui::FontWeight;
-use gpui::GlobalElementId;
-use gpui::Hitbox;
-use gpui::Hsla;
-use gpui::Image;
-use gpui::InteractiveElement as _;
-use gpui::IntoElement;
-use gpui::KeyBinding;
-use gpui::KeyDownEvent;
-use gpui::Keystroke;
-use gpui::LayoutId;
-use gpui::MouseButton;
-use gpui::MouseDownEvent;
-use gpui::MouseUpEvent;
-use gpui::ParentElement as _;
-use gpui::Pixels;
-use gpui::Point;
-use gpui::Render;
-use gpui::ScrollDelta;
-use gpui::ScrollHandle;
-use gpui::Size;
-use gpui::StatefulInteractiveElement as _;
-use gpui::Style;
-use gpui::Styled as _;
-use gpui::Window;
-use gpui::WindowBounds;
-use gpui::WindowOptions;
-use gpui::canvas;
-use gpui::div;
-use gpui::point;
-use gpui::prelude::FluentBuilder as _;
-use gpui::px;
-use gpui::relative;
-use gpui::rgb;
-use gpui::rgba;
-use gpui::size;
-use gpui::svg;
-use gpui_component::Root;
-use gpui_component::h_flex;
-use gpui_component::menu::PopupMenu;
-use gpui_component::scroll::Scrollbar;
-use gpui_component::v_flex;
-use raw_window_handle::HasWindowHandle as _;
-use raw_window_handle::RawWindowHandle;
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use gpui::WindowControlArea;
 
 // C1 wave-1 extraction: brings the stateless helper fns moved into
 // app/helpers/* back into scope for all of main.rs's existing call sites.
@@ -503,6 +508,10 @@ fn main() {
         #[cfg(target_os = "linux")]
         linux_display_scale_watch::start(cx);
         gpui_component::init(cx);
+        gpui_component::Theme::update(cx, |theme| {
+            theme.cursor_blink = gpui_component::input::CursorBlink::default()
+                .with_idle_timeout(std::time::Duration::from_secs(10));
+        });
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);
@@ -528,6 +537,7 @@ fn main() {
         // (element/page_keys.rs).
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         crate::app::element::page_keys::install(cx);
+        crate::app::element::sign_in_window::install(cx);
         // Docs grammars (`native_docs::grammars::register`, `code_grammars::install`) initialize
         // `LanguageRegistry::singleton()` with 26+ tree-sitter grammars (~6 ms on M5 Pro), so they
         // warm off the main thread right after `firstFrame` (workspace_windows/open.rs) and run
@@ -719,6 +729,8 @@ fn main() {
             }
         })
         .detach();
+        #[cfg(target_os = "linux")]
+        install_linux_sigterm_handler(cx);
     });
     cef::shutdown();
 }
@@ -1038,4 +1050,134 @@ impl GpuiWindowCaptionControl {
             Self::Close => WindowControlArea::Close,
         }
     }
+}
+
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// On Linux, `cargo xtask start`, `ghostex app-update restart`, and test-copy scripts terminate
+/// Ghostex with `SIGTERM`. With the default disposition the process exited immediately without
+/// running `cef::shutdown()`, leaking a `/tmp/org.chromium.Chromium.*` singleton socket directory
+/// on every restart. Turning the first `SIGTERM` into a clean `cx.quit()` runs GPUI's quit hooks
+/// and `cef::shutdown()`; a second `SIGTERM` or a 5-second hang falls back to `_exit(143)`.
+#[cfg(target_os = "linux")]
+static LINUX_SIGTERM_PIPE_WRITE: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(-1);
+#[cfg(target_os = "linux")]
+static LINUX_SIGTERM_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "linux")]
+extern "C" fn on_linux_sigterm(_signal: libc::c_int) {
+    let count = LINUX_SIGTERM_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
+    if count >= 2 {
+        // SAFETY: `_exit` is async-signal-safe; exit immediately on a second SIGTERM.
+        unsafe { libc::_exit(128 + libc::SIGTERM) };
+    }
+    let write_fd = LINUX_SIGTERM_PIPE_WRITE.load(Ordering::Acquire);
+    if write_fd >= 0 {
+        let byte: u8 = 1;
+        // SAFETY: `write` on a non-blocking pipe fd is async-signal-safe; saving and restoring
+        // `errno` avoids clobbering the interrupted thread's `errno` if `write` fails.
+        unsafe {
+            let errno_ptr = libc::__errno_location();
+            let saved_errno = *errno_ptr;
+            let _ = libc::write(write_fd, (&byte as *const u8).cast(), 1);
+            *errno_ptr = saved_errno;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn set_linux_sigterm_action() -> bool {
+    // SAFETY: `on_linux_sigterm` uses only async-signal-safe operations (atomics, errno
+    // save/restore, write, _exit).
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_linux_sigterm as extern "C" fn(libc::c_int) as usize;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) == 0
+    }
+}
+
+/// Re-installs Ghostex's Linux `SIGTERM` handler onto the existing self-pipe after
+/// `cef::initialize()` succeeds. Chromium's `InstallShutdownSignalHandlers()` overwrites `SIGTERM`
+/// during lazy CEF startup, which would otherwise bypass GPUI's clean quit and `cef::shutdown()`.
+/// No-op if the handler was not installed.
+#[cfg(target_os = "linux")]
+pub(crate) fn reinstall_linux_sigterm_handler() {
+    if LINUX_SIGTERM_PIPE_WRITE.load(Ordering::Acquire) < 0 {
+        return;
+    }
+    let _ = set_linux_sigterm_action();
+}
+
+#[cfg(target_os = "linux")]
+fn install_linux_sigterm_handler(cx: &App) {
+    let mut fds = [-1 as libc::c_int; 2];
+    // SAFETY: `fds` is a valid 2-element buffer for `pipe2`.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return;
+    }
+    let (read_fd, write_fd) = (fds[0], fds[1]);
+    // SAFETY: `write_fd` is a valid open descriptor returned by `pipe2`.
+    unsafe {
+        let flags = libc::fcntl(write_fd, libc::F_GETFL);
+        if flags >= 0 {
+            let _ = libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+    LINUX_SIGTERM_PIPE_WRITE.store(write_fd, Ordering::Release);
+
+    if !set_linux_sigterm_action() {
+        LINUX_SIGTERM_PIPE_WRITE.store(-1, Ordering::Release);
+        // SAFETY: closing our own descriptors after `sigaction` failed.
+        unsafe {
+            libc::close(read_fd);
+            libc::close(write_fd);
+        }
+        return;
+    }
+
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    cx.spawn(async move |cx| {
+        if rx.await.is_ok() {
+            GPUI_APP_QUIT_IN_PROGRESS.store(true, Ordering::Release);
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+
+    spawn_startup_thread("ghostex-sigterm", move || {
+        let mut pollfd = libc::pollfd {
+            fd: read_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: `pollfd` points to a valid single-element `pollfd`.
+            let rc = unsafe { libc::poll(&mut pollfd, 1, -1) };
+            if rc > 0 {
+                let mut byte = 0u8;
+                // SAFETY: draining the 1-byte wakeup marker from our own pipe.
+                unsafe {
+                    let _ = libc::read(read_fd, (&mut byte as *mut u8).cast(), 1);
+                    libc::close(read_fd);
+                }
+                break;
+            }
+            if rc < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                // SAFETY: closing our own descriptor on unexpected `poll` error.
+                unsafe { libc::close(read_fd) };
+                return;
+            }
+        }
+        let _ = tx.send(());
+        // Fall back to immediate exit if GPUI or `cef::shutdown()` hangs past 5 seconds.
+        thread::sleep(Duration::from_secs(5));
+        // SAFETY: `_exit` terminates immediately after graceful shutdown timed out.
+        unsafe { libc::_exit(128 + libc::SIGTERM) };
+    });
 }

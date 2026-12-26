@@ -100,16 +100,18 @@ pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attentio
     };
     match wait.kind {
         ThreadWaitKind::AgentExited => Some(Attention::AgentExited),
-        // Its own card is there to answer.
-        _ if thread_prompt(session).is_some() => None,
         ThreadWaitKind::UsageLimit
-            if crate::accounts::carry_on::blocked_state(session).is_some() =>
+            if thread_prompt(session).is_none()
+                && crate::accounts::carry_on::blocked_state(session).is_some() =>
         {
             Some(Attention::Blocked)
         }
+        // Also beside a card of its own: answered, the session still would not go on.
         ThreadWaitKind::UsageLimit => Some(Attention::AtUsageLimit {
             stuck: !wait.auto_recover,
         }),
+        // Its own card is there to answer.
+        _ if thread_prompt(session).is_some() => None,
         ThreadWaitKind::SignIn | ThreadWaitKind::Other => Some(Attention::NeedsALook),
         _ => crate::coordinators::rang_without_a_prompt(session).then_some(Attention::Rang),
     }
