@@ -546,6 +546,7 @@ Tracks session state (working, waiting, needs-you, failed, done) across local an
 - **CLI & settings**: `ghostex notify --title <t> [--body <t>]`, `ghostex notifications clear`. Settings: `completionSound`, `needsYouSound`, `notificationSoundVolume`, `copySound`, `showMacOSAttentionNotifications`, `attentionAlertsFor`, `workerNotifications`, `quietPhoneWhileActive`, `showFinishedWorkBorder`, `notificationsTitlebarButtonHidden`.
 - **Gotchas**:
   - Android push notifications are not available yet (uses an ongoing notification while running).
+  - An iPhone app that takes its pushes straight from Apple shows names and text only on the phone: the computer encrypts them, and Ghostex's push relay and Apple see fixed words such as **Finished** plus the ids and links a tap needs.
   - Pending approval rows stay red/unread until answered—focusing or clicking Clear all never dismisses them.
 
 ### Tray icon (menu bar, taskbar, Omarchy bar)
