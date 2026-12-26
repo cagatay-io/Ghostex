@@ -492,9 +492,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         air: (super::env("GHOSTEX_NATIVE_MODAL_DEMO_AIR") == "1").then_some(plain_ghost as _),
     };
     let host_for_window = host_state.clone();
+    let (width, height) = match config.air {
+        Some(_) => (AIR_START_WIDTH, AIR_START_HEIGHT),
+        None => (ONBOARDING_MODAL_WIDTH, ONBOARDING_MODAL_HEIGHT),
+    };
     let (window, view) = super::open_modal_window(
-        ONBOARDING_MODAL_WIDTH,
-        ONBOARDING_MODAL_HEIGHT,
+        width,
+        height,
         move |window, cx| cx.new(|cx| GpuiOnboardingWindow::new(config, host, window, cx)),
         cx,
     );

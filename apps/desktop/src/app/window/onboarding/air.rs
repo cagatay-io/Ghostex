@@ -7,7 +7,7 @@ use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
     MODAL_UI_FONT, ModalButtonTone, bind_press, hsla, modal_icon, modal_panel,
 };
-use super::model::{AgentFace, OFFERED_AGENTS};
+use super::model::{AgentFace, OFFERED_AGENTS, offered_agent};
 use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -22,6 +22,9 @@ const WORDS_LIMIT: usize = 4000;
 /// The longest name made of the user's own words.
 const NAME_LIMIT: usize = 32;
 const GHOST_BLUE: u32 = 0x4c84ea;
+const WAITING: u32 = 0xdb942f;
+pub(crate) const AIR_START_WIDTH: f32 = 780.0;
+pub(crate) const AIR_START_HEIGHT: f32 = 620.0;
 
 /// A ghost, with its project's icon when it has one.
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +94,10 @@ fn plan(agent_id: &str) -> (&'static str, &'static str) {
         "antigravity" => ("Antigravity", "With your Google account"),
         _ => ("Grok", "With your xAI account"),
     }
+}
+
+fn plan_name(agent_id: &str) -> Option<String> {
+    offered_agent(agent_id).map(|_| plan(agent_id).0.to_string())
 }
 
 /// A project's name from the first words of what the user wrote.
@@ -284,7 +291,7 @@ impl GpuiOnboardingWindow {
             })
             .collect();
         let body = div()
-            .size_full()
+            .w_full()
             .flex()
             .flex_col()
             .child(ui::title("Which AI do you already use?"))
@@ -329,54 +336,142 @@ impl GpuiOnboardingWindow {
             "Connect them",
             ModalButtonTone::Primary,
             false,
-            self.picked.is_empty(),
+            !OFFERED_AGENTS
+                .iter()
+                .any(|agent| self.is_picked(agent.agent_id)),
             bind_press(cx, |this: &mut Self, _, cx| this.start_setup(cx)),
         );
         (body, footer_row(None, vec![skip, connect]))
     }
 
-    /// The other picked agents over and under the one that is signing in: Ready, or their turn.
-    pub(super) fn air_sign_in_rows(&self) -> Vec<AnyElement> {
-        let Some(air) = &self.air else {
-            return Vec::new();
-        };
+    pub(super) fn render_air_sign_in(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement) {
         let p = self.palette;
-        let agents = self.sign_in_agents();
-        if agents.len() < 2 {
-            return Vec::new();
-        }
-        let current = self.sign_in.agent_id.as_str();
-        let others = agents.into_iter().filter(|agent_id| *agent_id != current);
-        others
-            .map(|agent_id| {
-                let face = self.face(agent_id);
-                let ready = air.ready.iter().any(|ready| ready == agent_id);
-                let line = if ready { "Ready" } else { "Not yet" };
-                modal_panel(&p)
-                    .px(px(20.0))
+        let agent_id = self.sign_in.agent_id.clone();
+        let name = plan_name(&agent_id).unwrap_or_else(|| self.face(&agent_id).name);
+        let (mark, line, info, _) = self.sign_in_status(&name, cx);
+        let code_box = self.sign_in_takes_code_now();
+        let code_row = code_box.then(|| self.render_sign_in_code_row(window, cx));
+        let state = self.sign_in.clone();
+        let waits = state.signing_in && !state.code_sent;
+        let (title, under) = if waits && state.takes_code {
+            (line, "It goes on by itself after that.".to_string())
+        } else if waits {
+            (
+                ghostex_i18n::tr("Press Allow in your browser").to_string(),
+                "This goes on by itself.".to_string(),
+            )
+        } else {
+            (format!("Sign in to {name}"), line)
+        };
+        let agents: Vec<String> = self
+            .sign_in_agents()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let count = agents.len();
+        let mut rows = modal_panel(&p).gap(px(0.0));
+        for (index, id) in agents.iter().enumerate() {
+            let face = self.face(id);
+            let ready = self.air.as_ref().is_some_and(|air| air.ready.contains(id));
+            let (dot, words) = if ready {
+                (p.success, "Ready")
+            } else if *id != agent_id {
+                (p.muted, "Not yet")
+            } else if waits || matches!(mark, ui::Mark::Warning) {
+                (gpui::rgb(WAITING), "Waits for you")
+            } else {
+                (p.muted, "Checking…")
+            };
+            rows = rows.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.0))
+                    .px(px(18.0))
                     .py(px(12.0))
+                    .when(index + 1 < count, |row| {
+                        row.border_b_1().border_color(hsla(p.hairline))
+                    })
+                    .child(ui::logo_tile(&face, 34.0, &p))
                     .child(
                         div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(14.0))
-                            .child(ui::logo_tile(&face, 34.0, &p))
-                            .child(div().flex_1().min_w_0().truncate().child(face.name))
-                            .when(ready, |row| {
-                                row.child(ui::status_mark(&p, ui::Mark::Done, 16.0))
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(13.0))
-                                    .text_color(hsla(p.muted))
-                                    .child(tr_text(line)),
-                            ),
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.5))
+                            .child(plan_name(id).unwrap_or(face.name)),
                     )
-                    .into_any_element()
-            })
-            .collect()
+                    .child(div().size(px(7.0)).flex_none().rounded_full().bg(hsla(dot)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(13.0))
+                            .text_color(hsla(p.muted))
+                            .child(tr_text(words)),
+                    ),
+            );
+        }
+        let help = info.filter(|_| !waits);
+        let body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(ui::title(title))
+            .child(ui::subtitle(&p, under).mt(px(6.0)))
+            .child(div().mt(px(28.0)).w_full().child(rows))
+            .children(code_row.map(|row| div().mt(px(12.0)).w_full().child(row)))
+            .children(help.map(|help| ui::subtitle(&p, help).mt(px(14.0))))
+            .into_any_element();
+        let back = ui::back_button(
+            &p,
+            "onboarding-air-sign-in-back",
+            bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
+        );
+        let mut right = Vec::new();
+        if self.sign_in_ready() {
+            right.push(ui::continue_button(
+                &p,
+                "onboarding-air-sign-in-next",
+                "Continue",
+                false,
+                false,
+                bind_press(cx, |this: &mut Self, _, cx| this.sign_in_next(cx)),
+            ));
+            return (body, footer_row(Some(back), right));
+        }
+        let mut button = |id, label, tone, press| {
+            right.push(ui::big_button(&p, id, label, tone, false, false, press));
+        };
+        button(
+            "onboarding-air-sign-in-skip",
+            "Skip for now",
+            ModalButtonTone::Neutral,
+            bind_press(cx, |this: &mut Self, _, cx| this.sign_in_next(cx)),
+        );
+        let page = state.url.filter(|url| waits && url.starts_with("https://"));
+        if let Some(url) = page {
+            button(
+                "onboarding-air-sign-in-page",
+                "Open the page again",
+                ModalButtonTone::Neutral,
+                bind_press(cx, move |this: &mut Self, _, cx| {
+                    this.send(OnboardingCommand::OpenExternalUrl(url.clone()), cx)
+                }),
+            );
+        } else if state.read && !state.checking && !state.signing_in {
+            button(
+                "onboarding-air-sign-in-again",
+                "Try again",
+                ModalButtonTone::Primary,
+                bind_press(cx, |this: &mut Self, _, cx| this.start_sign_in(cx)),
+            );
+        }
+        (body, footer_row(Some(back), right))
     }
 
     fn first_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -461,7 +556,7 @@ impl GpuiOnboardingWindow {
         let send = bind_press(cx, |this: &mut Self, _, cx| this.send_first_words(cx));
         let (fill, ink) = match off {
             true => (hsla(p.raised), p.muted),
-            false => (hsla(p.foreground), p.surface),
+            false => (hsla(gpui::rgb(GHOST_BLUE)), gpui::rgb(0xffffff)),
         };
         let send = div()
             .id("onboarding-air-send")
@@ -513,7 +608,7 @@ impl GpuiOnboardingWindow {
             )
             .child(send);
         let body = div()
-            .size_full()
+            .w_full()
             .flex()
             .flex_col()
             .child(ui::title("What would you like to do first?"))

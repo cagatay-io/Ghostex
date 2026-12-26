@@ -31,7 +31,7 @@ mod ui;
 mod welcome;
 
 pub(crate) use agent_cli::AgentCliRequest;
-pub(crate) use air::{AirFace, DrawAirFace, FirstProject};
+pub(crate) use air::{AIR_START_HEIGHT, AIR_START_WIDTH, AirFace, DrawAirFace, FirstProject};
 pub(crate) use finish_step::KEYS as DONE_KEY_ACTIONS;
 pub(crate) use integrations::{MacPermission, MacPermissionState};
 pub(crate) use model::OnboardingSettings;
@@ -917,6 +917,7 @@ impl Render for GpuiOnboardingWindow {
             Screen::Pick if self.air.is_some() => self.render_air_pick(cx),
             Screen::Pick => self.render_pick(cx),
             Screen::SettingUp => self.render_setting_up(cx),
+            Screen::SignIn if self.air.is_some() => self.render_air_sign_in(window, cx),
             Screen::SignIn => self.render_sign_in(window, cx),
             Screen::Integrations => self.render_integrations(cx),
             Screen::Migrate => self.render_migrate(cx),
@@ -936,6 +937,7 @@ impl Render for GpuiOnboardingWindow {
             _ => None,
         };
         let pointer = self.render_notification_pointer();
+        let centred = self.air.is_some() && self.screen != Screen::SettingUp;
         div()
             .id("onboarding-root")
             .key_context(KEY_CONTEXT)
@@ -957,6 +959,7 @@ impl Render for GpuiOnboardingWindow {
                     .flex()
                     .flex_col()
                     .items_center()
+                    .when(centred, |page| page.justify_center())
                     .px(px(48.0))
                     .pt(px(36.0))
                     .pb(px(28.0))
@@ -971,7 +974,7 @@ impl Render for GpuiOnboardingWindow {
                         div()
                             .w_full()
                             .max_w(px(760.0))
-                            .flex_1()
+                            .when(!centred, |page| page.flex_1())
                             .min_h_0()
                             .flex()
                             .flex_col()
