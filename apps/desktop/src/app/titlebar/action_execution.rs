@@ -18,9 +18,21 @@
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_titlebar_action_links(
@@ -38,7 +50,7 @@ impl GhostexGpuiApp {
         through the http/https-only OS open helper after the same toolbar
         normalization as typed addresses.
         */
-        let remote_project = self.active_gpui_remote_project_reference();
+        let remote_project = self.view_remote_project_reference();
         for link in links {
             // CDXC:RemoteMachines 2026-09-23 WHY:
             // An Action's localhost belongs to its project host. Opening an external saved link in the OS browser instead reaches the client's own service; keep the same machine-scoped Browser route used by remote chat and terminal links.
@@ -68,7 +80,7 @@ impl GhostexGpuiApp {
                             url: link.url.clone(),
                             reuse: GpuiBrowserRendererOpenReuse::Similar,
                             from_quick_header: false,
-                            project_id: None,
+                            project_id: self.islands_action_project(),
                         },
                         window,
                         cx,
@@ -81,6 +93,14 @@ impl GhostexGpuiApp {
                 }
             }
         }
+    }
+
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// Start runs in the strip's project. A page that names none opens in the project Classic has selected when a view like Files has the focus, so in Flow an Action's page names the strip's. Classic names none, as before.
+    fn islands_action_project(&self) -> Option<String> {
+        self.islands_on()
+            .then(|| self.view_project_id().map(str::to_owned))
+            .flatten()
     }
 
     pub(crate) fn open_gpui_browser_action_url(
@@ -115,7 +135,7 @@ impl GhostexGpuiApp {
             url: url.clone(),
             reuse: GpuiBrowserRendererOpenReuse::Similar,
             from_quick_header: false,
-            project_id: None,
+            project_id: self.islands_action_project(),
         };
         if self.islands_open_link(&message, cx) {
             return;
@@ -388,6 +408,12 @@ impl GhostexGpuiApp {
         self.scroll_focused_command_active_tab();
         self.persist_shell_layout_state();
         cx.notify();
+    }
+
+    /// The project Start and Open work in, when another computer has it.
+    pub(super) fn view_remote_project_reference(&self) -> Option<GpuiRemoteProjectReference> {
+        self.view_project_id()
+            .and_then(gpui_remote_project_reference_from_project_id)
     }
 
     pub(crate) fn active_gpui_remote_project_reference(

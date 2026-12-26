@@ -18,12 +18,26 @@ use super::Islands;
 use super::chats::{content_id, shell_id, workspace_key};
 use super::stage::IslandsStage;
 use super::terminal_pane::{Search, Shows, TerminalPane};
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
 use crate::app::terminal_sync::gpui_engine_terminal_sync::gpui_terminal_engine_config;
 use crate::app::terminal_sync::{GpuiTerminalViewerOwner, GpuiTerminalViewerRecipe};
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::terminal_element;
 use crate::terminal_gpui_engine::{self, GpuiEngineTerminalRecord};
-use crate::*;
 
 /// How soon to look again at a terminal that could not be let go yet.
 const BUSY_WAIT: Duration = Duration::from_secs(2);
@@ -209,6 +223,24 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Attaches a terminal that was let go while it was out of sight, before it is on screen again.
+    pub(super) fn attach_island_terminal_again(
+        &mut self,
+        shell: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(terminal) = self.island_terminal_mut(shell) else {
+            return;
+        };
+        let let_go = matches!(terminal.state, Attachment::Idle) && terminal.recipe.is_some();
+        if let_go && !terminal.sleeps() {
+            terminal.seen = Instant::now();
+            if let Some(id) = content_id(shell) {
+                self.start_island_terminal(id, cx);
+            }
+        }
+    }
+
     /// The focused island's session while it shows its terminal.
     pub(crate) fn focused_island_terminal(&self) -> Option<TerminalSessionId> {
         let shell = self.islands_focused_shell_session()?;
@@ -224,10 +256,13 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn islands_keyboard_owner(&self) -> ShellKeyboardOwner {
-        if self.islands_inbox().is_some() {
+        if self.islands_covered() {
             return ShellKeyboardOwner::GpuiViewPanelSurface;
         }
         if let Some(owner) = self.island_page_keyboard_owner() {
+            return owner;
+        }
+        if let Some(owner) = self.island_view_keyboard_owner() {
             return owner;
         }
         let Some(shell) = self.islands_focused_shell_session() else {
@@ -294,7 +329,7 @@ impl GhostexGpuiApp {
         let Some(id) = content_id(shell) else {
             return;
         };
-        self.islands.inbox = None;
+        self.islands_uncover();
         let stage = self.islands_stage(cx);
         stage.update(cx, |stage, cx| stage.focus_content(id, cx));
         self.islands_reconcile(cx);

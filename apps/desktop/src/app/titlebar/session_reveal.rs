@@ -4,7 +4,13 @@ use gpui::{
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn reveal_sidebar_session(
@@ -57,6 +63,8 @@ impl GhostexGpuiApp {
         let enabled = focus.focused_session_id.is_some() && focus.active_project_id.is_some();
         div()
             .id("ghostex-gpui-titlebar-reveal-active-session")
+            .role(gpui::Role::Button)
+            .aria_label(ghostex_i18n::tr("Reveal Active Session in Sidebar"))
             .flex()
             .h(px(TITLEBAR_LEADING_TALL_BUTTON_HEIGHT))
             .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING))

@@ -1,5 +1,5 @@
-//! The Quick Access shell controls that every tab shares: the search line with its filters, the
-//! footer that carries the tabs and the actions, the select pickers, and the portaled menus those
+//! The Quick Access shell controls that every kind shares: the search line with its filters, the
+//! footer that carries the kinds and the actions, the select pickers, and the portaled menus those
 //! pickers open.
 use super::model::{QuickAccessIcon, QuickAccessOption, QuickAccessSegment, QuickAccessSelect};
 use super::palette::{
@@ -110,7 +110,9 @@ pub(crate) fn quick_access_icon(icon: &QuickAccessIcon, size: f32, color: Rgba) 
                 None => div().size(px(size)).flex_shrink_0().into_any_element(),
             }
         }
-        QuickAccessIcon::None => div().size(px(size)).flex_shrink_0().into_any_element(),
+        QuickAccessIcon::Tile { .. } | QuickAccessIcon::None => {
+            div().size(px(size)).flex_shrink_0().into_any_element()
+        }
     }
 }
 
@@ -310,24 +312,24 @@ pub(crate) fn quick_access_keycap(p: &QuickAccessPalette, label: &str) -> AnyEle
 const FOOTER_PAD_X: f32 = 8.0;
 const FOOTER_GAP: f32 = 8.0;
 const FOOTER_TEXT_SIZE: f32 = 12.5;
-const FOOTER_TAB_PAD_X: f32 = 9.0;
+const FOOTER_TAB_PAD_X: f32 = 8.0;
 const FOOTER_TAB_GAP: f32 = 6.0;
 const FOOTER_TAB_HOTKEY_SIZE: f32 = 11.0;
-const FOOTER_TAB_STRIP_GAP: f32 = 2.0;
+const FOOTER_TAB_STRIP_GAP: f32 = 1.0;
 const FOOTER_ACTION_PAD_LEFT: f32 = 9.0;
 const FOOTER_ACTION_PAD_RIGHT: f32 = 6.0;
 const FOOTER_ACTION_GAP: f32 = 7.0;
 const FOOTER_KEYCAP_SIZE: f32 = 13.0;
 const FOOTER_DIVIDER_WIDTH: f32 = 1.0;
 /// The widest of the one-word Return labels gx-core gives the footer (`primary_action_label` in
-/// packages/gx-core/src/quick_access/controller_rows.rs: Run, Insert, Focus, Resume, Open, Restore).
-const FOOTER_WIDEST_PRIMARY_ACTION: &str = "Restore";
+/// packages/gx-core/src/quick_access/controller_rows.rs: Run, Insert, Focus, Open, Reopen).
+const FOOTER_WIDEST_PRIMARY_ACTION: &str = "Reopen";
 
 /// How much of the footer is drawn.
 ///
 /// CDXC:QuickAccess 2026-12-03 DECISION:
 /// User: "stuff is cut off here please fix" (the Files tab cut mid-word under Focus and Actions on
-/// the Sessions tab). No tab label is ever cut: when the row does not fit, the tabs' ⌘1 to ⌘5 go
+/// the Sessions tab). No tab label is ever cut: when the row does not fit, the tabs' ⌘1 to ⌘8 go
 /// first, then the words Focus/Run/... and Actions (their key caps stay), before anything clips.
 /// The widths are measured in the UI font, so a longer Return label, a translated Actions or another
 /// font still fits.
@@ -424,7 +426,7 @@ fn footer_tab_hotkey_fits(hotkey: &str) -> bool {
     !hotkey.is_empty() && hotkey.chars().count() <= 2
 }
 
-/// The footer: the five tabs on the left, what Return does to the selected row
+/// The footer: the kinds on the left, what Return does to the selected row
 /// and the Actions panel on the right. It spans the whole window, and drops the tabs' hotkeys and
 /// then the actions' words when the row would not fit (`FooterFit`).
 pub(crate) fn quick_access_footer<V: 'static>(
@@ -439,8 +441,8 @@ pub(crate) fn quick_access_footer<V: 'static>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let p = *p;
-    // Actions opens on `secondary()`: Cmd on macOS, Ctrl elsewhere.
-    let actions_keycap = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+k");
+    // Cmd+K is the search itself, so the Actions panel is on the right arrow.
+    let actions_keycap = crate::hotkey_label::key_cap_label("Right");
     let actions_keycap = actions_keycap.as_str();
     let actions_word = ghostex_i18n::tr("Actions");
     let fit = FooterFit::choose(
@@ -965,8 +967,7 @@ pub(crate) fn visible_options<'a>(
         .collect()
 }
 
-/// The shared app tooltip: up to 30 lines of the row's full text, matching the
-/// React `AppTooltip` the project path and prompt preview rows use.
+/// The row's full text (a project's path, a prompt's preview), up to the lines any tooltip runs.
 pub(crate) fn quick_access_tooltip(
     text: String,
     window: &mut Window,
@@ -974,11 +975,12 @@ pub(crate) fn quick_access_tooltip(
 ) -> gpui::AnyView {
     let text = crate::app::screenshot_mode::masked_string(text);
     gpui_component::tooltip::Tooltip::element(move |_, _| {
-        v_flex().max_w(px(420.0)).gap(px(2.0)).children(
-            text.lines()
-                .take(30)
-                .map(|line| div().text_size(px(12.0)).child(line.to_owned())),
-        )
+        div()
+            .max_w(px(420.0))
+            .text_size(px(12.0))
+            .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+            .text_ellipsis()
+            .child(text.clone())
     })
     .py(px(6.0))
     .px(px(8.0))

@@ -37,10 +37,12 @@ impl GhostexGpuiApp {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
             self.run_islands_menu_command(&action.command, window, cx);
-        } else if action.command["type"] == "flowMenu" {
-            // A row of a lane's menu, or Move to lane of a chat's (flow/menus.rs).
+        } else if action.command["type"] == "spaceHolds" {
+            // Accounts and connectors in a Space tile's menu (flow/space_panel.rs).
             #[cfg(not(ghostex_web))]
-            self.run_flow_menu_command(&action.command, window, cx);
+            if let Some(space) = action.command["space"].as_str() {
+                self.open_flow_space_panel(space, cx);
+            }
         } else if action.command["type"] == "chief" {
             // Chief's row and menu (native_sidebar/chief.rs).
             self.run_native_sidebar_chief_command(&action.command, window, cx);
@@ -74,9 +76,8 @@ impl GhostexGpuiApp {
                 self.begin_native_sidebar_rename("group", id, window, cx);
             }
         } else if action.command["type"] == "renameProject" {
-            // The project header's own name field; saving goes to gxserver (rename.rs).
             if let Some(id) = action.command["groupId"].as_str() {
-                self.begin_native_sidebar_rename("project", id, window, cx);
+                self.open_edit_project_modal(id, cx);
             }
         } else if action.command["type"] == "claudeCloudSessionAction" {
             // A Claude cloud session's Open on claude.ai and Bring to This Computer
@@ -154,13 +155,13 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // Move to project on a chat in No project (move_to_project.rs): a gxserver call of its
-        // own, then the moved chat opens.
+        // Move to Project (move_to_project.rs): asked once, a gxserver call of its own, then the
+        // moved chat opens.
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
-        // Its own line, or back with its project (gx_store/chat_places.rs).
+        // Back with its project (gx_store/chat_places.rs).
         if command["type"] == "placeSession" {
             self.gx_store_place_session(&command, cx);
             return;
@@ -277,6 +278,11 @@ impl GhostexGpuiApp {
         }
         // The Issues view's briefcase and a session card's work chips (gx_store/work_mode.rs).
         if self.gx_store_run_work_mode(&command, cx) {
+            return;
+        }
+        // The pin of a row of a pane's three dots (islands/menu.rs).
+        #[cfg(not(ghostex_web))]
+        if self.run_islands_menu_pin(&command, cx) {
             return;
         }
         // The rail's ⋯ menu, its pins and its icons' right-click menu (app/sidebar_rail/menu.rs).

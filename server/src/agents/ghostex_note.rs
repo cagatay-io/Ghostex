@@ -27,7 +27,7 @@ pub const GHOSTEX_NOTE: &str = "You are running inside Ghostex. Ghostex can show
 /// user can do blocks their work, matching "always, in this kind of case, put a needs you work
 /// item for me so I can do it". One short paragraph in the note every session's prompt carries,
 /// and the same in `ghostex agent-guide`; it is not behind a setting.
-pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex command you can run yourself (setup, sign-in, connect, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, approving a prompt, signing in in the browser, scanning a QR, a check by eye); never approve permission, Keychain, pairing or sign-in prompts or type passwords/2FA. When a step can only be done by the user, add it with `ghostex needs-you add \"<what to do>\" [--command \"…\"]` and also list it under Needs you in your reply. When the user must decide, pass each choice as `--answer \"<label>\"` and the one you recommend as `--recommended \"<label>\"`, so they get buttons (keep labels short; `--answer-detail \"<label>=<short description>\"` explains one behind an \"i\" on its button); never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). Their answer arrives as \"Q<n>: Done\" (or the answer they picked). If you see it done yourself, run `ghostex needs-you done Q<n>`.";
+pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex command you can run yourself (setup, sign-in, connect, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, approving a prompt, signing in in the browser, scanning a QR, a check by eye); never approve permission, Keychain, pairing or sign-in prompts or type passwords/2FA. When a step can only be done by the user, add it with `ghostex needs-you add \"<what to do>\" [--command \"…\"]` and also list it under Needs you in your reply. When the user must decide, pass each choice as `--answer \"<label>\"` and the one you recommend as `--recommended \"<label>\"`, so they get buttons (keep labels short; `--answer-detail \"<label>=<short description>\"` explains one behind an \"i\" on its button); never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). They read the card without this chat: start the title with its subject and ask one plain question that stands alone, don't repeat it in --detail, and leave out ticket numbers and words only you know. Their answer arrives as \"Q<n>: Done\" (or the answer they picked). If you see it done yourself, run `ghostex needs-you done Q<n>`.";
 
 /// Where an ordinary session's reports go: the chat, unless the user asks for a page.
 ///
@@ -113,7 +113,7 @@ pub(crate) const PREVIEW_BROWSER_SETTING_KEY: &str = "agentPreviewBrowser";
 
 /// Where the user wants agents to open a page they built (`agentPreviewBrowser`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PreviewBrowser {
+pub enum PreviewBrowser {
     Ask,
     Ghostex,
     System,
@@ -151,7 +151,7 @@ pub(crate) fn ghostex_note_enabled(paths: &GxserverPaths) -> bool {
 }
 
 /// The user's Agents open pages in choice, read fresh like [`ghostex_note_enabled`].
-pub(crate) fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
+pub fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
     if cfg!(test) {
         return PreviewBrowser::Ask;
     }

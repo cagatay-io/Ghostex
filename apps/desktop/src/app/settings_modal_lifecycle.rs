@@ -2,11 +2,17 @@
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/ (the window, its pages and its decision
 //! record), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path),
 //! docs/2026-09-28/gpui-modals-migration/SETTINGS-ARCH.md.
+use crate::app::core::*;
 use crate::app::gx_store::{read_preference_value, write_client_document_value};
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::web_bridge_types::{
     AppModalHostBridgeEvent, AppModalHostBridgeEventHandler,
 };
-use crate::app::helpers::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::window::settings_modal::catalog::settings_catalog;
 use crate::app::window::settings_modal::model::SettingsTabId;
 use crate::app::window::settings_modal::restore::OPEN_FORMS_STORAGE_KEY;
@@ -15,7 +21,8 @@ use crate::app::window::settings_modal::{
     SettingsModalCommand, SettingsModalConfig, SettingsOpenRequest, THEME_EDITOR_HEIGHT,
     THEME_EDITOR_WIDTH,
 };
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// The per-dialog prompt-agent overrides (`PROMPT_AGENT_MODAL_STORAGE_KEYS` of the React modal host):
 /// the Git Commit review's and Rename's Generate Name agent choices.
@@ -158,8 +165,13 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        // Words to look for are looked for in Gx Max's settings, which have them all.
+        if self.gx_air_on() && request.initial_search_query.is_none() {
+            request.show_air();
+        }
         // A new Settings window starts Devices fresh: its graph reloads when it shows.
         self.close_device_checks(cx);
+        self.native_sidebar.checks.air = request.air;
         if request.preview_state.is_none()
             && let Some(page) = request.devices_page()
         {
@@ -168,9 +180,7 @@ impl GhostexGpuiApp {
             request.initial_tab = Some(page);
         }
         request.account_launch_group = self.local_account_launch_group();
-        if let Some(id) = self.focused_agents_or_companion_shell_session_id()
-            && self.agents_chat_mode_sessions.contains(&id)
-            && let Some(view) = self.native_chat_views.get(&id)
+        if let Some(view) = self.focused_native_chat()
             && let Some(key) = self.gx_store_focused_session()
             && let Some(row) = self
                 .gx_store
@@ -179,7 +189,7 @@ impl GhostexGpuiApp {
                 .loaded(&key.machine)
                 .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
         {
-            request.bind_account_chat(view, row);
+            request.bind_account_chat(&view, row);
         }
         // Settings > Projects opens on this window's project unless the opener named one.
         if request.initial_project_id.is_none() {
@@ -199,6 +209,7 @@ impl GhostexGpuiApp {
             .flatten()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        let air = request.air;
         let config = SettingsModalConfig {
             palette: self.gpui_native_panel_palette(),
             request,
@@ -211,10 +222,15 @@ impl GhostexGpuiApp {
             app.handle_gpui_settings_modal_command(kind, command, &bridge, cx);
         });
         crate::app::settings_open_timing::mark("openWindow");
+        let (width, height) = if air {
+            crate::app::window::simple_settings_base_size()
+        } else {
+            (SETTINGS_MODAL_WIDTH, SETTINGS_MODAL_HEIGHT)
+        };
         self.open_native_app_modal(
             kind,
-            SETTINGS_MODAL_WIDTH,
-            SETTINGS_MODAL_HEIGHT,
+            width,
+            height,
             move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
             cx,
         );
@@ -495,6 +511,11 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+            }
+            SettingsModalCommand::SwitchToGxMax => {
+                self.defer_in_main_window(cx, |app, window, cx| {
+                    app.set_gx_air_on(false, window, cx);
+                });
             }
             SettingsModalCommand::OpenThemeSettings => {
                 self.open_gpui_settings_modal(

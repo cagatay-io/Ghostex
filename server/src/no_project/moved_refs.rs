@@ -59,9 +59,56 @@ fn read_stored(db: &Connection) -> HashMap<Pair, Pair> {
 /// Reads the recorded moves into memory; at gxserver start.
 pub(crate) fn load(db: &Connection) {
     let stored = read_stored(db);
-    if let Ok(mut moves) = moves().write() {
-        *moves = stored;
+    let changed = match moves().write() {
+        Ok(mut moves) if *moves != stored => {
+            *moves = stored;
+            true
+        }
+        _ => false,
+    };
+    if changed {
+        crate::visual_pages::note_page_owners_moved();
     }
+}
+
+static OWN_SERVER_ID: OnceLock<String> = OnceLock::new();
+
+/// [`load`] before anything serves, with the id this gxserver's own refs start with.
+pub(crate) fn load_at_start(db: &Connection, server_id: &str) {
+    let _ = OWN_SERVER_ID.set(server_id.to_string());
+    load(db);
+}
+
+/// Where the session a global ref of this gxserver names (`S90:P9ny1:G0ns9`) went, when it moved.
+pub(crate) fn followed_ref(session_ref: &str) -> Option<String> {
+    let moves = moves().read().ok()?;
+    if moves.is_empty() {
+        return None;
+    }
+    let mut parts = session_ref.trim().splitn(3, ':');
+    let (server, project, session) = (parts.next()?, parts.next()?, parts.next()?);
+    if OWN_SERVER_ID.get().map(String::as_str) != Some(server) {
+        return None;
+    }
+    let (to_project, to_session) = moves.get(&(project.to_string(), session.to_string()))?;
+    Some(format!("{server}:{to_project}:{to_session}"))
+}
+
+/// Whether the chat that had this address goes on at another one.
+pub(crate) fn has_moved(project_id: &str, session_id: &str) -> bool {
+    moves()
+        .read()
+        .is_ok_and(|moves| moves.contains_key(&(project_id.to_string(), session_id.to_string())))
+}
+
+/// Where the session `(project, session)` is now.
+pub(crate) fn followed_pair(project: &str, session: &str) -> (String, String) {
+    let pair = (project.to_string(), session.to_string());
+    let moved = moves()
+        .read()
+        .ok()
+        .and_then(|moves| moves.get(&pair).cloned());
+    moved.unwrap_or(pair)
 }
 
 /// Records sessions moved from project `from` to `to` (`(old session id, new session id)`), and
@@ -97,6 +144,22 @@ pub(crate) fn record(
         )?;
     }
     store(db, all)
+}
+
+/// The id `session` had in project `target` before it moved away from there. Its own ref still
+/// leads to it, so it can have it back. Of several, `last` is the one it had most recently.
+pub(super) fn earlier_id(
+    db: &Connection,
+    session: (&str, &str),
+    target: &str,
+    last: Option<&str>,
+) -> Option<String> {
+    read_stored(db)
+        .into_iter()
+        .filter(|(from, to)| from.0 == target && (to.0.as_str(), to.1.as_str()) == session)
+        .map(|(from, _)| from.1)
+        .filter(|id| !super::upgrade::in_table(db, "sessions", target, id))
+        .max_by_key(|id| Some(id.as_str()) == last)
 }
 
 /// Records that the chat `refs` named on other computers goes on here as `project_id` +

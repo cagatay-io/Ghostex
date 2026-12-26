@@ -129,6 +129,9 @@ pub(crate) async fn handle_remote_access_http(
             } else {
                 false
             };
+            // A paired phone connecting two computers answers the request this code makes.
+            let phone_links = matches!(caller, Principal::Device { .. })
+                && params.get("linking").and_then(Value::as_bool) == Some(true);
             tokio::task::spawn_blocking(move || {
                 // The Show QR dialog is open: a new phone must get past the allow-list to pair. It
                 // comes in through the door, whose address the QR then carries; the helpers paired
@@ -158,6 +161,10 @@ pub(crate) async fn handle_remote_access_http(
                     let secret = if show_code {
                         let secret = pairing_runtime.ensure_secret(&db)?;
                         log_new_pairing_code(&secret.secret_hash, actor);
+                        if phone_links {
+                            pairing_runtime
+                                .note_phone_linking(&secret.secret_hash, crate::security::now_ms());
+                        }
                         Some(secret.secret)
                     } else {
                         None
@@ -205,10 +212,12 @@ pub(crate) async fn handle_remote_access_http(
                 let db = open_gxserver_database(&paths)?;
                 let devices = list_paired_devices_json(&db)?;
                 let phone_apps = super::phone_apps::phone_apps_json(&devices);
+                // `stillOpen`: the computers a phone removed here can still use, and why.
                 Ok(json!({
                     "devices": devices,
                     "pending": waiting_devices(&pairing_runtime, &security),
                     "phoneApps": phone_apps,
+                    "stillOpen": crate::connected_computers::mesh::phones_still_open(),
                 }))
             })
             .await
@@ -294,6 +303,16 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
+                // Out on this computer is out on all of them (CDXC:RemotePairing 2026-12-26 in
+                // connected_computers/mesh/phone_removal.rs).
+                let phone_key = device
+                    .device_key
+                    .as_ref()
+                    .filter(|_| device.api_token_hash.is_some())
+                    .map(|key| key.public_key.as_str());
+                let told = phone_key.map_or(Ok(()), |key| {
+                    crate::connected_computers::mesh::phone_removed(&paths, key, &device.name)
+                });
                 let retired_owner_devices =
                     security.retire_trusted_manager_keys_for_device_ids(&device.id);
                 // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
@@ -314,9 +333,18 @@ pub(crate) async fn handle_remote_access_http(
                     crate::audit::Outcome::Done,
                     None,
                 );
+                told.map_err(|error| RemoteAccessHttpError {
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    code: "notSaved",
+                    message: error.to_string(),
+                })?;
+                if let Some(key) = phone_key {
+                    crate::connected_computers::mesh::wait_for_the_others(key);
+                }
                 Ok(json!({
                     "devices": list_paired_devices_json(&db)?,
                     "pending": waiting_devices(&pairing_runtime, &security),
+                    "stillOpen": crate::connected_computers::mesh::phones_still_open(),
                 }))
             })
             .await;
@@ -760,6 +788,10 @@ pub(crate) async fn handle_remote_access_http(
                         .into_response(endpoint_path, request_id);
                 }
             };
+            if pairing_runtime.is_live_secret(&code.secret) {
+                return RemoteAccessHttpError::same_computer()
+                    .into_response(endpoint_path, request_id);
+            }
             tokio::task::spawn_blocking(move || {
                 let name = code.name.clone();
                 let started = super::computer_pairing::start_computer_pairing(&paths, code, None);
@@ -915,6 +947,15 @@ pub(crate) async fn handle_remote_access_http(
             .await
         }
         crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT => {
+            // Its own code came back to it: the phone holds this computer twice.
+            if params
+                .get("secret")
+                .and_then(Value::as_str)
+                .is_some_and(|secret| pairing_runtime.is_live_secret(secret.trim()))
+            {
+                return RemoteAccessHttpError::same_computer()
+                    .into_response(endpoint_path, request_id);
+            }
             let caller = caller.clone();
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
@@ -952,6 +993,14 @@ pub(crate) async fn handle_remote_access_http(
                     message: "Only Ghostex on a computer that manages this one, or a phone paired with it, can ask it to connect to another computer.".to_string(),
                 }
                 .into_response(endpoint_path, request_id);
+            }
+            if params
+                .get("secret")
+                .and_then(Value::as_str)
+                .is_some_and(|secret| pairing_runtime.is_live_secret(secret.trim()))
+            {
+                return RemoteAccessHttpError::same_computer()
+                    .into_response(endpoint_path, request_id);
             }
             let caller = caller.clone();
             tokio::task::spawn_blocking(move || {
@@ -1245,6 +1294,15 @@ impl RemoteAccessHttpError {
             status: StatusCode::BAD_REQUEST,
             code: "badRequest",
             message: message.into(),
+        }
+    }
+
+    /// This computer was given its own code: the same computer saved twice, or a pasted mix-up.
+    fn same_computer() -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            code: "sameComputer",
+            message: "That is this same computer. Pick another one to connect.".to_string(),
         }
     }
 

@@ -3,10 +3,13 @@
 use std::sync::atomic::Ordering;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::toast::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn refresh_open_gpui_app_modal_sidebar_state(
@@ -404,6 +407,7 @@ impl GhostexGpuiApp {
         self.flush_shell_layout_state();
         self.stop_gpui_keep_awake_runtime();
         self.source_code_server_runtime.stop();
+        self.stop_other_code_runtimes(cx);
         // The process can exit after this hook without dropping the app, so `Drop for
         // GhostexGpuiApp` must not be the only place the tunnels' ssh children are stopped
         // (tunnel_registry.rs covers a quit that never reaches this hook). They close once the

@@ -1,9 +1,11 @@
 //! Shell-layout persistence and the project-scoped availability read the rest of this
 //! directory starts from. Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::focus_state::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::workspace_shell_state::*;
 
 impl GhostexGpuiApp {
     /// Marks the shell layout dirty; one task saves it at most once a second while it is (gx_store/layout_persist.rs).
@@ -25,8 +27,6 @@ impl GhostexGpuiApp {
         self.gx_store_flush_sidebar_ui_write();
         // Unified sidebar folds/filters are written on a debounce off the UI thread.
         crate::app::gx_store::unified_sidebar::flush_unified_sidebar_write();
-        // So are the folds of Ghostex Flow's lanes (gx_store/flow_sidebar.rs).
-        self.gx_store_flush_flow_sidebar();
         // The workspace session groups document is the fourth key and is written the same way: a
         // rename or a move whose write lost a lock race is still owed, and its debounced push has
         // not gone out either (gx_store/workspace_groups.rs).

@@ -79,6 +79,11 @@ pub(super) struct MenuHostCache {
 }
 
 impl MenuHostCache {
+    /// The next install asks for the menus again.
+    fn moved(&mut self) {
+        self.generation += 1;
+    }
+
     pub(super) fn generation(&self) -> u64 {
         self.generation
     }
@@ -157,6 +162,11 @@ impl GhostexGpuiApp {
     /// In targets and the agentbox locations are in-memory reads and are re-read here at most once
     /// a second; the two client-storage values are read on the background executor by
     /// [`Self::gx_store_poll_menu_host`] and only the first read, at startup, happens here.
+    /// Something the menus read outside this cache changed (app/gx_air/).
+    pub(crate) fn gx_store_menu_host_moved(&mut self) {
+        self.gx_store.menu_host.moved();
+    }
+
     pub(super) fn gx_store_menu_host_generation(&mut self) -> u64 {
         let keep_awake_active = self.gx_store_active_keep_awake_minutes();
         let cache = &mut self.gx_store.menu_host;
@@ -359,6 +369,7 @@ impl GhostexGpuiApp {
             open_targets: self.gx_store.menu_host.open_targets.clone(),
             app_lifecycle: true,
             menu_panels: true,
+            gx_air_offered: self.gx_air_offered(),
             agentbox_locations: self.gx_store.menu_host.agentbox_locations.clone(),
             // No Browser row while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08
             // in app/workarea/view_visibility.rs).
@@ -387,36 +398,13 @@ impl GhostexGpuiApp {
         }
         let host = self.gx_store_menu_host();
         let now_ms = super::host::now_ms();
-        // In Ghostex Flow the rows under this one, and the others selected with it, are the ones of
-        // its lane, from whichever computers.
-        let list = &self.gx_store.sidebar_list;
-        let lanes = list.model().lanes_view().map(|lanes| {
-            SidebarMenus::new(&self.gx_store.core, lanes, &list.last_inputs, &host, now_ms)
-        });
-        let selected = &list.last_inputs.ui.selected_session_ids;
-        let is_selected = action.is_none() && selected.iter().any(|id| id == session_id);
-        let bulk = lanes
-            .as_ref()
-            .filter(|_| is_selected)
-            .and_then(SidebarMenus::bulk_menu);
-        let bulk = bulk.map(|rows| {
-            rows.iter()
-                .map(ghostex_gx_core::MenuItem::to_json)
-                .collect()
-        });
-        let is_bulk = bulk.is_some();
-        let unified = bulk.or_else(|| {
-            self.gx_store.unified_sidebar.row_menu_in_list(
-                &self.gx_store.core,
-                &host,
-                session_id,
-                action,
-                lanes
-                    .as_ref()
-                    .and_then(|lanes| lanes.rows_drawn_below(session_id)),
-                now_ms,
-            )
-        });
+        let unified = self.gx_store.unified_sidebar.row_menu(
+            &self.gx_store.core,
+            &host,
+            session_id,
+            action,
+            now_ms,
+        );
         let items = unified.or_else(|| {
             let list = &self.gx_store.sidebar_list;
             let menus = SidebarMenus::new(
@@ -449,85 +437,12 @@ impl GhostexGpuiApp {
             items
         };
         if action.is_none() {
+            self.gx_store_prefetch_coordinator_details_for_row(session_id, cx);
             let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
-            match is_bulk {
-                true => items,
-                false => {
-                    let items = self.gx_store_with_place_rows(session_id, items);
-                    self.with_flow_chat_rows(session_id, items)
-                }
-            }
+            self.gx_store_with_place_rows(session_id, items)
         } else {
             items
         }
-    }
-
-    /// The session menu for a chat island's three-dot button in Flow: the same single-session
-    /// rows as the sidebar (including Move to lane and Popout), without sidebar multi-selection
-    /// or list-relative Sleep Below / Close Below rows, and falling back to the unfiltered local
-    /// view when the sidebar currently hides or filters the session.
-    pub(crate) fn gx_store_island_chat_menu_rows(
-        &mut self,
-        session_id: &str,
-        cx: &mut gpui::Context<Self>,
-    ) -> Vec<Value> {
-        if self
-            .gx_store
-            .menu_host
-            .read_at
-            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
-        {
-            self.gx_store_poll_menu_host(true, cx);
-        }
-        let host = self.gx_store_menu_host();
-        let now_ms = super::host::now_ms();
-        let list = &self.gx_store.sidebar_list;
-        let is_selected = list
-            .last_inputs
-            .ui
-            .selected_session_ids
-            .iter()
-            .any(|id| id == session_id);
-        let unified = (!is_selected).then(|| {
-            self.gx_store.unified_sidebar.row_menu_in_list(
-                &self.gx_store.core,
-                &host,
-                session_id,
-                None,
-                Some(Vec::new()),
-                now_ms,
-            )
-        });
-        let items = unified.flatten().or_else(|| {
-            let mut inputs = list.last_inputs.clone();
-            inputs.ui.selected_session_ids.clear();
-            let menus = SidebarMenus::new(&self.gx_store.core, list.view(), &inputs, &host, now_ms)
-                .with_rows_below(Some(Vec::new()));
-            let drawn = menus.row_menu(session_id);
-            let items = drawn.or_else(|| {
-                let view = ghostex_gx_core::extension_panel::unfiltered_local_view(
-                    &self.gx_store.core,
-                    &inputs,
-                    now_ms,
-                );
-                SidebarMenus::new(&self.gx_store.core, &view, &inputs, &host, now_ms)
-                    .with_rows_below(Some(Vec::new()))
-                    .row_menu(session_id)
-            })?;
-            Some(
-                items
-                    .iter()
-                    .map(ghostex_gx_core::MenuItem::to_json)
-                    .collect::<Vec<Value>>(),
-            )
-        });
-        let items = items.unwrap_or_default();
-        let items = popup_row_into_quick_row(
-            crate::app::session_popup::with_open_in_new_window_row(items, session_id),
-        );
-        let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
-        let items = self.gx_store_with_place_rows(session_id, items);
-        self.with_flow_chat_rows(session_id, items)
     }
 
     /// Answers a `sessionMenu` request from the store rather than sending it to the old runtime.

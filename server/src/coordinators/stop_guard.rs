@@ -199,7 +199,7 @@ pub(crate) fn hook_stop_block(
         return None;
     }
     // Only a real blocking CLI Stop hook (`notify_runtime.rs`) sets `canBlockStop: true`; Native
-    // Chat (`acp/host.rs`) and observers never block here and instead fall through to the
+    // Chat (`acp/host/`) and observers never block here and instead fall through to the
     // turn-end plain-report fallback.
     if params.get("canBlockStop").and_then(Value::as_bool) != Some(true) {
         return None;
@@ -922,7 +922,7 @@ fn newest_reply_from_session(session: &Value) -> Option<(String, String)> {
 /// check the coordinator's published pages matching `fromThread` (as well as any own open Live
 /// page linked in the reply), and `item done` skips posting a duplicate `Done:` card when no code
 /// landed and an open question Live page Ping for the task is already in Needs you
-/// (server/src/server/coordinator_runtime.rs).
+/// (server/src/server/coordinator_runtime/).
 fn turn_publish_floor_ms(session: &Value) -> i64 {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let recent_floor = now_ms.saturating_sub(RECENT_PUBLISH_WINDOW_MS);
@@ -1257,14 +1257,16 @@ fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|(heading, bullets)| match bullets.as_slice() {
             [] => None,
-            [one] => Some((
-                format!("Suggestion: {}", one.lead),
-                if one.rest.is_empty() {
-                    one.written.clone()
-                } else {
-                    one.rest.clone()
-                },
-            )),
+            [one] => Some(typed_card(one).unwrap_or_else(|| {
+                (
+                    format!("Suggestion: {}", one.lead),
+                    if one.rest.is_empty() {
+                        one.written.clone()
+                    } else {
+                        one.rest.clone()
+                    },
+                )
+            })),
             [first, others @ ..] => {
                 let title = if heading.is_empty() {
                     format!("Suggestion: {} and {} more", first.lead, others.len())
@@ -1286,6 +1288,20 @@ fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
             }
         })
         .collect()
+}
+
+/// The card of a bullet that starts with a type (`Bug: The list is cut off. It hides…`).
+fn typed_card(one: &SuggestionBullet) -> Option<(String, String)> {
+    let kind = ghostex_gx_protocol::suggestion_types::SUGGESTION_TYPES
+        .iter()
+        .find(|kind| kind.word.eq_ignore_ascii_case(&one.lead))?;
+    let (title, rest) = one
+        .rest
+        .split_once(": ")
+        .or_else(|| one.rest.split_once(". "))
+        .unwrap_or((&one.rest, ""));
+    let title = title.trim().trim_end_matches('.');
+    (!title.is_empty()).then(|| (format!("{}: {title}", kind.word), rest.trim().to_string()))
 }
 
 /// A `💡` heading's own words (`Best way to try Coordinator v2 here`), or empty when it only says

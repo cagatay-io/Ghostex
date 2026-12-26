@@ -37,29 +37,20 @@ impl GhostexGpuiApp {
 
     fn is_dragging_native_group(&self, group: &NativeSidebarGroup) -> bool {
         let group_id = &group.group_id;
-        let own_line = group.lane.as_ref();
-        let own_line = own_line.filter(|lane| lane.plan.among_projects);
-        if let Some(lead) = own_line.and_then(|lane| lane.lead.as_ref()) {
+        if let Some(lead) = group.lane.as_ref().and_then(|lane| lane.lead.as_ref()) {
             let chat = &lead.row.sidebar_session_id;
             return self.native_sidebar.is_dragging("session", chat);
-        }
-        #[cfg(not(ghostex_web))]
-        if let Some(lane) = ghostex_gx_core::flow_lanes::flow_lane_of_group(group_id) {
-            return self
-                .native_sidebar
-                .is_dragging(super::flow::LANE_DRAG, lane);
         }
         self.native_sidebar.is_dragging("group", group_id)
     }
 
     /// `rows` of a lane's section with what comes after them there: the older threads of the
-    /// coordinator its header stands for, or the web pages.
+    /// coordinator its header stands for.
     fn render_lane_section(
         &self,
         lane: &ghostex_gx_core::LaneView,
         section: &str,
         rows: AnyElement,
-        hud: &Value,
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -71,16 +62,8 @@ impl GhostexGpuiApp {
                 .map(|row| self.render_older_threads_row(row, appearance, cx))
                 .into_iter()
                 .collect(),
-            #[cfg(not(ghostex_web))]
-            "pages" => {
-                let pages = lane.plan.pages.iter();
-                pages
-                    .map(|page| self.render_flow_page_row(page, hud, appearance, cx))
-                    .collect()
-            }
             _ => Vec::new(),
         };
-        let _ = hud;
         if after.is_empty() {
             return rows;
         }
@@ -211,7 +194,6 @@ impl GhostexGpuiApp {
                                         lane,
                                         &section.id,
                                         rows,
-                                        hud,
                                         appearance,
                                         cx,
                                     ),

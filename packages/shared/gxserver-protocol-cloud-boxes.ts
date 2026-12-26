@@ -77,6 +77,8 @@ export interface GxserverCloudProvider {
   connectedAt?: string;
   error?: string;
   debugOnly?: true;
+  /** What the user added the service for, in their words (`ghostex cloud purpose`). */
+  purpose?: string;
 }
 
 export interface GxserverCloudBoxSize {
@@ -88,6 +90,26 @@ export interface GxserverCloudBoxSize {
   label: string;
   usdPerHour?: number;
   isDefault?: true;
+}
+
+/** What a service charges, from its own price page. */
+export interface GxserverCloudPrices {
+  provider: GxserverCloudProviderId;
+  sizes: {
+    id: string;
+    vcpus: number;
+    memMib: number;
+    label: string;
+    usdPerHour: number;
+    /** The box for builds and tests: 1 is asked for first, 2 next. */
+    heavyWork?: number;
+    needs?: string;
+  }[];
+  plan: string;
+  free: string;
+  /** The day the page was read, `YYYY-MM-DD`. */
+  asOf: string;
+  url: string;
 }
 
 export interface GxserverCloudBoxSessionRow {
@@ -312,7 +334,21 @@ export type GxserverCloudBoxesAction =
   | 'boxWorkStatus'
   | 'boxWriteBack'
   | 'pullBranch'
-  | 'cloudKit';
+  | 'cloudKit'
+  /*
+   * `ghostex cloud run` and `look` (`packages/gx-protocol/src/cloud_box/runs.rs`): only the
+   * `ghostex` CLI on this computer sends these, so their params and results are not repeated here.
+   */
+  | 'runStart'
+  | 'runRead'
+  | 'runStop'
+  | 'runs'
+  | 'runDrop'
+  | 'runLimit'
+  | 'costs'
+  | 'runGuide'
+  | 'runProject'
+  | 'runPurpose';
 
 export const GXSERVER_CLOUD_BOXES_ERROR_CODES = {
   capReached: 'cloudCapReached',
@@ -400,6 +436,8 @@ export interface GxserverCloudAgentLogin {
   authUrl?: string;
   detail?: string;
   allowedAt?: string;
+  /** RFC3339: when a Claude account's box token ends, a year after it was made. */
+  endsAt?: string;
 }
 
 export interface GxserverBoxIdleStatus {
@@ -432,7 +470,7 @@ export interface GxserverCloudBoxesResults {
   connect: GxserverCloudConnectResult;
   connectStatus: GxserverCloudConnectResult;
   disconnect: { providers: GxserverCloudProvider[] };
-  sizes: { sizes: GxserverCloudBoxSize[] };
+  sizes: { sizes: GxserverCloudBoxSize[]; prices?: GxserverCloudPrices[] };
   list: { boxes: GxserverCloudBox[]; machines: GxserverCloudBoxMachine[] };
   get: { box: GxserverCloudBox };
   create: { box: GxserverCloudBox; reused: boolean };

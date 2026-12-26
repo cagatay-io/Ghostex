@@ -127,7 +127,7 @@ fn dock_is_hidden(
     hidden_keys: Option<&std::collections::BTreeSet<String>>,
 ) -> bool {
     hidden_keys.is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
-        && !rows.iter().any(|row| text(row, "kind") == "approval")
+        && !rows.iter().any(super::dock::stops_agent)
 }
 
 /// The keys of the rows currently in the dock (`HideWorkDock`), without rebuilding markdown,
@@ -138,6 +138,10 @@ pub fn dock_row_keys(
 ) -> std::collections::BTreeSet<String> {
     let now_ms = context.now_millis();
     let mut keys = std::collections::BTreeSet::new();
+    let secrets = crate::extras::secret_requests::dock_rows(state);
+    keys.extend(secrets.iter().map(|(_, row)| text(row, "key").to_string()));
+    let asks = crate::extras::owner_asks::dock_rows(state);
+    keys.extend(asks.iter().map(|(_, row)| text(row, "key").to_string()));
     for row in crate::extras::dock_approvals::rows(state) {
         let key = text(&row, "key");
         if !key.is_empty() {
@@ -275,6 +279,8 @@ pub struct DockInputs {
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
     secret_requests: Option<Value>,
+    owner_asks: Option<Value>,
+    owner_asks_answering: std::collections::BTreeSet<String>,
     agent: Option<String>,
     autopilot: Option<Value>,
     relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
@@ -320,6 +326,10 @@ pub struct DockInputs {
     being_built_restarted: std::collections::BTreeSet<String>,
     inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
+    taken_back_notice: Option<crate::state::TakenBackNotice>,
+    starred_page_ids: Vec<String>,
+    starring: BTreeMap<String, (bool, u64)>,
+    inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
     /// Pure UI fold/hide toggles: when ONLY these changed, the kept dock is patched in place.
     work_dock_hidden: Option<std::collections::BTreeSet<String>>,
     inbox_pings_folded: bool,
@@ -351,6 +361,8 @@ impl DockInputs {
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
             secret_requests: state.session.secret_requests.clone(),
+            owner_asks: state.session.owner_asks.clone(),
+            owner_asks_answering: state.extras.panels.owner_asks_answering.clone(),
             agent: state.session.agent.clone(),
             autopilot: state.session.autopilot.clone(),
             relayed_approvals: state.extras.relayed_approvals.clone(),
@@ -391,6 +403,10 @@ impl DockInputs {
             being_built_restarted: p.being_built.restarted.clone(),
             inbox_catch_up: p.inbox_catch_up.clone(),
             last_mark_all_read: p.last_mark_all_read.clone(),
+            taken_back_notice: p.taken_back_notice.clone(),
+            starred_page_ids: state.session.starred_page_ids.clone(),
+            starring: state.questions.later.starring.clone(),
+            inbox_dismiss_all: p.inbox_dismiss_all.clone(),
             work_dock_hidden: p.work_dock_hidden.clone(),
             inbox_pings_folded: p.inbox_pings.folded,
             inbox_statuses_folded: p.inbox_statuses.folded,
@@ -414,6 +430,8 @@ impl DockInputs {
             terminal_notice,
             prompt,
             secret_requests,
+            owner_asks,
+            owner_asks_answering,
             agent,
             autopilot,
             relayed_approvals,
@@ -454,6 +472,10 @@ impl DockInputs {
             being_built_restarted,
             inbox_catch_up,
             last_mark_all_read,
+            taken_back_notice,
+            starred_page_ids,
+            starring,
+            inbox_dismiss_all,
             work_dock_hidden,
             inbox_pings_folded,
             inbox_statuses_folded,
@@ -476,6 +498,8 @@ impl DockInputs {
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
             && *secret_requests == state.session.secret_requests
+            && *owner_asks == state.session.owner_asks
+            && *owner_asks_answering == state.extras.panels.owner_asks_answering
             && *agent == state.session.agent
             && *autopilot == state.session.autopilot
             && *relayed_approvals == state.extras.relayed_approvals
@@ -527,6 +551,10 @@ impl DockInputs {
             || *being_built_restarted != p.being_built.restarted
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
+            || *taken_back_notice != p.taken_back_notice
+            || *starred_page_ids != state.session.starred_page_ids
+            || *starring != state.questions.later.starring
+            || *inbox_dismiss_all != p.inbox_dismiss_all
             || *retired_page_ids != state.session.retired_page_ids
             || *pending_page_withdrawals != p.pending_page_withdrawals
             || *pending_page_updates != p.pending_page_updates
@@ -570,6 +598,9 @@ fn dock_changes_at(
         .last_mark_all_read
         .as_ref()
         .is_some_and(|undo| undo.expires_at_ms > now_ms)
+        || (state.extras.panels.taken_back_notice.as_ref())
+            .is_some_and(|notice| notice.until_ms > now_ms)
+        || state.extras.panels.inbox_dismiss_all.is_some()
         || !state.questions.later.removing.is_empty()
         || !state.questions.later.opening.is_empty()
         || state
@@ -594,7 +625,7 @@ fn dock_changes_at(
     if let Some(at) = reset_countdown_changes_at(state, now_ms) {
         note(at);
     }
-    // Next local midnight (for `inbox_statuses::sent_label`: Today -> Yesterday -> Weekday -> Date).
+    // Next local midnight (for `inbox_statuses::sent_label`: Today -> hours -> Weekday -> Date).
     if dock["statuses"].is_object() {
         let offset_ms = i64::from(context.utc_offset_minutes) * 60_000;
         let local_ms = now_ms + offset_ms;
@@ -603,8 +634,10 @@ fn dock_changes_at(
         // Finished notes can be the only ticking rows. They come from needsYou.statuses,
         // outside the asks and pages checked below.
         for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
-            if row["section"] != "suggestions" {
-                if let Some(at) = row["at"].as_i64() {
+            if let Some(at) = row["at"].as_i64() {
+                // A suggestion says hours only once its day is over (`sent_label`).
+                let today = next_local_day - DAY_MS - offset_ms;
+                if row["section"] != "suggestions" || (now_ms - 2 * DAY_MS..today).contains(&at) {
                     note(next_age(at));
                 }
             }

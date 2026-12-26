@@ -7,6 +7,8 @@
 //! waits on, a sign-in or other wait of a thread, a line of work's Done, a blocked line of work)
 //! stays where it is.
 //!
+//! Dismiss all, under Mark all as read, is `inbox_dismiss_all`.
+//!
 //! Mark all as read (the double-check button on the header) marks every ping read: it stays in Pings with its answers and reminders, loses
 //! its unread look (the bright title) and leaves the count, so the Inbox's pink number
 //! (`pingCount`, and the Board pill's on a coordinator) and the sidebar's pink dot
@@ -31,7 +33,9 @@
 //! shown while the pings are unfolded. Every bulk
 //! mark keeps an 8 second Undo toast, Pings included: "make sure we have undo for all of these
 //! please and make sure doing undo is fast". Supersedes, for Mark all read only, the 2026-12-10
-//! rule that put it under the ⋯ on Suggestions and Finished; Snooze all stays in the ⋯.
+//! rule that put it under the ⋯ on Suggestions and Finished; Snooze all stays in the ⋯. Since
+//! 2026-12-26 only Finished has the button and Suggestions has it in the ⋯ again (CDXC:Inbox on
+//! `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User (Q779, "Clear the count"): Mark all read in the Pings header also clears the pink ping
@@ -98,7 +102,8 @@ pub(crate) fn read_keys(state: &ChatState) -> BTreeSet<String> {
 pub(crate) fn unread_keys(rows: &[Value]) -> Vec<String> {
     let unread_rows: Vec<Value> = rows
         .iter()
-        .filter(|row| row["unread"] == true)
+        // What only the user may allow stays until it is answered.
+        .filter(|row| row["unread"] == true && text(row, "kind") != super::owner_asks::KIND)
         .cloned()
         .collect();
     with_duplicates(&unread_rows)
@@ -138,9 +143,10 @@ pub fn unread_count(state: &ChatState, rows: &[Value]) -> usize {
         .count()
 }
 
-/// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead}`, `null` with no ping.
+/// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead, dismissAll}`, `null` with no
+/// ping. `dismissAll` is `{label, hint, command}`, `null` when no ping has a Dismiss (`inbox_dismiss_all`).
 /// `snoozeAll` is `{label, heading, choices: [{label, command}]}`, `null` when no ping can be
-/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read, a row of
+/// snoozed; `markAllRead` is `{label, hint, command}`, `null` when every ping is already read, a row of
 /// the header's ⋯ under Snooze all.
 pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     if rows.is_empty() {
@@ -175,6 +181,7 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     } else {
         json!({
             "label": "Mark all as read",
+            "hint": super::inbox_hints::PINGS_READ,
             "command": { "type": "markAllInboxRead", "pingKeys": unread, "undo": true },
         })
     };
@@ -185,11 +192,12 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
         "toggle": { "type": "inboxPings", "op": if folded { "unfold" } else { "fold" } },
         "snoozeAll": snooze_all,
         "markAllRead": mark_all_read,
+        "dismissAll": super::inbox_dismiss_all::action(rows),
     })
 }
 
-/// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, or `snooze`
-/// every ping that has a Snooze for the length picked.
+/// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, `snooze`
+/// every ping that has a Snooze for the length picked, or `dismissAll` and its `undoDismissAll`.
 pub fn handle(
     state: &mut ChatState,
     context: &ChatContext,
@@ -223,6 +231,11 @@ pub fn handle(
         "snooze" => {
             let length = SnoozeFor::from_params(params).unwrap_or(SnoozeFor::Hours(1));
             snooze_all(state, context, length, next_request_id)
+        }
+        "dismissAll" => super::inbox_dismiss_all::press(state, context, next_request_id()),
+        "undoDismissAll" => {
+            super::inbox_dismiss_all::undo(state, params.get("id").and_then(Value::as_u64));
+            Vec::new()
         }
         _ => Vec::new(),
     }

@@ -48,6 +48,9 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(hotkey) = item["hotkey"].as_str() {
         row["hotkeyAction"] = json!(hotkey);
     }
+    if let Some(letter) = item["letter"].as_str() {
+        row["letter"] = json!(letter);
+    }
     for flag in ["checked", "disabled", "danger", "confirm", "custom"] {
         if item[flag] == true {
             row[flag] = json!(true);
@@ -792,6 +795,9 @@ impl NativeChatView {
             cx.emit(super::state::NativeChatEvent::Host(
                 action.command["event"].clone(),
             ));
+        } else if action.command["type"] == super::page_card::PAGE_CARD_IMPORT_COMMAND {
+            #[cfg(not(ghostex_web))]
+            self.pick_exported_answers(cx);
         } else if action.command["type"] == "host" {
             self.host(
                 action.command["action"].as_str().unwrap_or_default(),

@@ -13,17 +13,19 @@ use ghostex_islands_core::{
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
+    Pixels, Render, SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
 
+use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
-use super::lanes::{Known, Naming};
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
+use super::view_menu::ViewRow;
+use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
@@ -39,6 +41,8 @@ pub(crate) struct Face {
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
+    /// What the menu can do with a view, besides what it can with any island.
+    pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
     /// The session can be shown as its chat and as its terminal.
     pub(super) both: bool,
@@ -81,18 +85,6 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// The three-dot menu button on a chat island's bar was pressed.
-#[derive(Clone)]
-pub(crate) struct ChatMenuAsked {
-    pub(super) tile: TileId,
-    pub(super) content: ContentId,
-    pub(super) both: bool,
-    pub(super) button: Option<Bounds<Pixels>>,
-    pub(super) press: Option<Point<Pixels>>,
-    pub(super) position: Point<Pixels>,
-    pub(super) room: Bounds<Pixels>,
-}
-
 /// The `+` button in a view island's bar wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
@@ -107,6 +99,8 @@ struct Whereabouts {
 }
 
 pub(crate) struct IslandsStage {
+    /// For the header's controls in a bar (`bar_buttons`).
+    pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) scene: Scene,
     pub(super) place: Place,
     pub(super) driver: Driver,
@@ -123,15 +117,12 @@ pub(crate) struct IslandsStage {
     faces: HashMap<ContentId, Face>,
     /// With nothing open: a chat is being started.
     pub(super) chat_comes: bool,
-    /// The lane whose name is being typed.
-    pub(super) naming: Option<Naming>,
     /// The page whose address is being typed.
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
     pub(super) asked: Option<Asked>,
-    pub(super) known: Known,
-    /// The empty lane gone into, until something opens in it.
-    pub(super) opening: Option<LaneId>,
+    /// The strip was coasting when the app last heard of it.
+    coasted: bool,
     /// The lanes changed since `StageChanged` last said so.
     changed: bool,
     whereabouts: Option<Whereabouts>,
@@ -145,6 +136,7 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
+    pub(super) bars: RefCell<HashMap<TileId, DrawnBar>>,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
@@ -165,13 +157,13 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
-impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
 
 impl IslandsStage {
-    pub(super) fn new(lanes: Lanes) -> Self {
+    pub(super) fn new(app: WeakEntity<GhostexGpuiApp>, lanes: Lanes) -> Self {
         Self {
+            app,
             scene: Scene::new(lanes),
             place: Place::default(),
             driver: Driver::new(),
@@ -183,11 +175,9 @@ impl IslandsStage {
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,
-            naming: None,
             address: None,
             asked: None,
-            known: Known::default(),
-            opening: None,
+            coasted: false,
             changed: false,
             whereabouts: None,
             due: None,
@@ -196,6 +186,7 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
+            bars: RefCell::default(),
             ground_cards: GroundCards::default(),
             open_menu_trigger: None,
         }
@@ -216,8 +207,11 @@ impl IslandsStage {
     /// Nothing fades any more, and a page plays on for as long as anything holds it.
     pub(super) fn let_closed_pages_go(&mut self) {
         let lanes = &self.scene.lanes;
+        self.bars
+            .get_mut()
+            .retain(|id, _| lanes.tile(*id).is_some());
         self.faces.retain(|id, face| {
-            !matches!(face.body, Some(Body::Page(_))) || lanes.place(*id).is_some()
+            !matches!(face.body, Some(Body::Page(_) | Body::View(_))) || lanes.place(*id).is_some()
         });
     }
 
@@ -321,8 +315,12 @@ impl IslandsStage {
 
     /// Runs a key's or a button's action. Returns whether it did anything.
     pub(super) fn act(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+        self.change(|scene| scene.act(action), cx)
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Scene) -> bool, cx: &mut Context<Self>) -> bool {
         self.catch_up();
-        let did = self.scene.act(action);
+        let did = change(&mut self.scene);
         if did {
             self.note_change();
             self.nudge(cx);
@@ -427,6 +425,22 @@ impl IslandsStage {
         }
     }
 
+    /// A key came while fingers have the strip or it coasts: what it stops at gets the focus. `None`
+    /// when no swipe is at work (`key_goes_where_a_swipe_stops`).
+    pub(super) fn focus_where_it_stops(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ContentId> {
+        if self.scene.focus_where_it_stops() {
+            self.wake(window, cx);
+        } else if !self.scene.coasting() {
+            return None;
+        }
+        self.announce(cx);
+        self.scene.focused().map(|tile| tile.content().id)
+    }
+
     /// The keyboard goes back to the last island of the lane when nothing had it. Returns whether
     /// that was so.
     pub(super) fn unblur(&mut self, cx: &mut Context<Self>) -> bool {
@@ -485,21 +499,21 @@ impl IslandsStage {
 
     /// Tells the app when the sessions in view, the focus or the lanes are not what they were.
     pub(super) fn announce(&mut self, cx: &mut Context<Self>) {
-        // Its field is only there in the overview.
-        if !self.scene.in_overview() {
-            self.end_naming(true, cx);
-        }
         let focused = self.scene.focused().map(|tile| tile.content().id);
         let shown = focused.filter(|_| !self.scene.in_overview());
         self.keep_address_of(shown, cx);
-        self.leave_waiting_lanes(cx);
         let mut on_screen = self
             .scene
             .frame()
             .islands
             .iter()
             .filter(|island| !island.closing)
-            .filter_map(|island| Some(self.scene.lanes.tile(island.tile)?.content().id))
+            .filter_map(|island| {
+                let id = self.scene.lanes.tile(island.tile)?.content().id;
+                // What a swipe only flies past is not woken.
+                let wakes = self.on_screen.contains(&id) || !self.scene.comes_by(island.tile);
+                wakes.then_some(id)
+            })
             .collect::<BTreeSet<_>>();
         if self.driver.moving {
             let open = |id: &&ContentId| self.scene.lanes.place(**id).is_some();
@@ -520,6 +534,11 @@ impl IslandsStage {
         // While a gap is dragged the strip shifts with every step; where it ends up counts.
         if whereabouts != self.whereabouts && self.held.is_none() {
             self.whereabouts = whereabouts;
+            self.changed = true;
+        }
+        // Where a swipe ends counts as visited once the strip is there (`islands_project_now`).
+        let coasts = self.scene.coasting();
+        if std::mem::replace(&mut self.coasted, coasts) && !coasts {
             self.changed = true;
         }
         if std::mem::take(&mut self.changed) {

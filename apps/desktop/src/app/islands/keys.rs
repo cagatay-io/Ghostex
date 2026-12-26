@@ -4,8 +4,9 @@
 //!
 //! These run before the app's own handlers (render/root_actions.rs).
 
-use ghostex_islands_core::Action;
-use gpui::{Context, Div, InteractiveElement as _, KeyDownEvent, Window};
+use ghostex_islands_core::{Action, ContentId};
+use gpui::{App, Context, Div, InteractiveElement as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::Root;
 
 use super::page_bar::PageWish;
 use crate::GhostexGpuiApp;
@@ -46,6 +47,7 @@ fn on_a_page(id: &str) -> Option<PageWish> {
         "navigateHistoryForward" => PageWish::Forward,
         "reloadBrowserPage" => PageWish::Reload,
         "openBrowserHistory" => PageWish::History,
+        "toggleAnnotate" => PageWish::Annotate,
         "findInFocusedView" => PageWish::Find(None),
         "findNextInBrowser" => PageWish::Find(Some(PageFindCommand::Next)),
         "findPreviousInBrowser" => PageWish::Find(Some(PageFindCommand::Previous)),
@@ -102,11 +104,49 @@ fn on_page<A: gpui::Action>(root: Div, cx: &mut Context<GhostexGpuiApp>, id: &'s
     }))
 }
 
+/// A key that comes while two fingers hold or move the strip belongs to the island the strip would
+/// stop at if they left now: the one with the keyboard can be out of sight. So does one that comes
+/// right as they leave, before the app has heard where the strip is going. That island gets the
+/// keyboard here, and the key is sent again once it has it. Returns whether that is so. A letter for
+/// an input method (Japanese, Chinese, Korean) never comes by here: macOS hands it over first.
+pub(crate) fn key_goes_where_a_swipe_stops(
+    key: &Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let only_held = ["shift", "control", "alt", "platform", "function"];
+    if only_held.contains(&key.key.as_str()) {
+        return false;
+    }
+    let root = window.root::<Root>().flatten();
+    let app = root.and_then(|root| root.read(cx).view().clone().downcast().ok());
+    app.is_some_and(|app: gpui::Entity<GhostexGpuiApp>| {
+        app.update(cx, |app, cx| {
+            // A text field, a menu and the like keep their keys.
+            let elsewhere = app.islands_covered()
+                || app.main_window_text_field_owns_focus(window, cx)
+                || app.native_sidebar_stop_focused(window)
+                || app.in_window_popup_has_keyboard(window, cx);
+            let on = app.islands_on() && !elsewhere;
+            let stage = app.islands.stage.clone().filter(|_| on);
+            let stops_at = stage.and_then(|stage| {
+                stage.update(cx, |stage, cx| stage.focus_where_it_stops(window, cx))
+            });
+            let news = stops_at.is_some() && stops_at != app.islands.focused;
+            if news {
+                app.islands_reconcile(cx);
+                app.drain_pending_keyboard_handoff(window, cx);
+            }
+            news
+        })
+    })
+}
+
 impl GhostexGpuiApp {
-    fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
+    pub(super) fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
         // From the Inbox a key that names a place goes there; any other only brings the strip back,
         // for nobody sees what it would do there.
-        if self.islands_leave_inbox(cx)
+        if self.islands_leave_full_page(cx)
             && !matches!(action, Action::Lane(_) | Action::ToggleOverview)
         {
             return;
@@ -126,12 +166,42 @@ impl GhostexGpuiApp {
 
     /// A new terminal opens beside the focused island, in its lane (`gx_store_flow_chat_made`), so a
     /// split is the same thing.
-    fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
         self.gx_store_create_terminal(None, cx).detach();
     }
 
-    fn islands_say_no_commands(&mut self, cx: &mut Context<Self>) {
-        self.islands_send_to_classic("The Commands pane opens in Classic.", cx);
+    /// The key of Classic's Commands pane: the terminal of this strip that was used last, or a new
+    /// one.
+    pub(super) fn islands_terminal(&mut self, cx: &mut Context<Self>) {
+        match self.strip_terminals(cx).first() {
+            Some(last) => self.islands_go_to(*last, cx),
+            None => self.islands_new_terminal(cx),
+        }
+    }
+
+    /// The terminals of the strip in view, the newest first.
+    pub(super) fn strip_terminals(&mut self, cx: &mut Context<Self>) -> Vec<ContentId> {
+        let stage = self.islands_stage(cx);
+        let lanes = &stage.read(cx).scene.lanes;
+        let open = lanes.current().into_iter().flat_map(|lane| lane.contents());
+        let open =
+            open.filter(|content| content.kind == ghostex_islands_core::ContentKind::Terminal);
+        // One that has no chat: an agent's terminal is not for commands.
+        let open = open.filter(|content| {
+            let session = self.islands.contents.key(content.id);
+            session.is_some_and(|session| self.session_chat_agent(session).is_none())
+        });
+        let mut open = open.map(|content| content.id).collect::<Vec<_>>();
+        open.sort_by(|one, other| other.cmp(one));
+        open
+    }
+
+    pub(super) fn islands_go_to(&mut self, content: ContentId, cx: &mut Context<Self>) {
+        self.islands_uncover();
+        let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| stage.focus_content(content, cx));
+        self.islands_reconcile(cx);
+        self.islands_hand_over_keyboard();
     }
 
     pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {
@@ -153,7 +223,7 @@ impl GhostexGpuiApp {
         let root = on::<SplitFocusedTerminalRight>(root, cx, Self::islands_new_terminal);
         let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
         let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
-        let root = on::<OpenCommandPane>(root, cx, Self::islands_say_no_commands);
+        let root = on::<OpenCommandPane>(root, cx, Self::islands_terminal);
         let root = on::<MergeAllTabs>(root, cx, nothing);
         let root = on::<SleepFocusedSession>(root, cx, nothing);
         let root = on::<WakeFocusedSession>(root, cx, |this, cx| {
@@ -161,6 +231,7 @@ impl GhostexGpuiApp {
         });
         let root = on_page::<ReloadFocusedBrowser>(root, cx, "reloadBrowserPage");
         let root = on_page::<OpenBrowserHistory>(root, cx, "openBrowserHistory");
+        let root = on_page::<ToggleAnnotate>(root, cx, "toggleAnnotate");
         let root = on_page::<FindInFocusedTerminal>(root, cx, "findInFocusedView");
         let root = on_page::<FindNextInFocusedBrowser>(root, cx, "findNextInBrowser");
         let root = on_page::<FindPreviousInFocusedBrowser>(root, cx, "findPreviousInBrowser");
@@ -198,7 +269,7 @@ impl GhostexGpuiApp {
             }
             (None, "openBrowserPane") => self.islands_new_page(None, cx),
             (None, "openCommandsPanel" | "openCommandsPanelSecondKey") => {
-                self.islands_say_no_commands(cx);
+                self.islands_terminal(cx);
             }
             (None, "popOutPane") => self.islands_pop_out_focused(cx),
             (None, "wakeFocusedSession") => {
@@ -212,21 +283,17 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Lane 1 to 9 as the sidebar lists them. One with something open comes into view as it was
-    /// left; any other opens as a click on its row does.
+    /// Project 1 to 9 as the sidebar lists them. One with something open comes into view as it was
+    /// left; any other opens as Classic's key for it does.
     fn islands_go_to_lane(&mut self, number: usize, cx: &mut Context<Self>) {
-        let Some(flow) = self.gx_store_flow_lane_slot(number) else {
+        let groups = &self.gx_store.sidebar_list.view().groups;
+        let group = number.checked_sub(1).and_then(|at| groups.get(at));
+        let group = group.map(|group| group.core.group_id.clone());
+        if group.is_some_and(|group| self.islands_go_to_project(&group, cx)) {
             return;
-        };
-        let lane = self.islands.lanes.lane(&flow);
-        let stage = self.islands_stage(cx);
-        let lanes = &stage.read(cx).scene.lanes;
-        let open = lane.and_then(|id| lanes.list().iter().position(|lane| lane.id == id));
-        match open {
-            Some(at) => self.islands_act(Action::Lane(at), cx),
-            None => {
-                let _ = self.go_to_flow_lane(&flow, cx);
-            }
+        }
+        if let Ok(number) = u8::try_from(number) {
+            self.gx_store_run_project_slot_hotkey(number, cx);
         }
     }
 
@@ -266,6 +333,10 @@ impl GhostexGpuiApp {
         {
             self.islands_go_to_lane(lane, cx);
             return true;
+        }
+        // It has keys of its own, and its fields.
+        if self.islands_full_page().is_some() && !with_option_too {
+            return false;
         }
         if self.islands_inbox().is_some() && !with_option_too {
             let leaves = free && key == "escape" && !keys.modified();

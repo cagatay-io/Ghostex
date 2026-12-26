@@ -210,6 +210,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SwitchToTerminal
         | ActionKind::SelectForkBranch
         | ActionKind::BringBackFork
+        | ActionKind::GoBackToModel
         | ActionKind::ContextEdit
         | ActionKind::ContextCancel
         | ActionKind::ContextQuery
@@ -251,6 +252,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -259,6 +262,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::SetAutopilot
         | ActionKind::RunChatExtensionAction
         | ActionKind::ApplyChatExtensionEffects
         | ActionKind::UndoChatExtension
@@ -267,7 +271,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
         | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
         | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetGbotDeskOpen
@@ -279,6 +282,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::BringBackSideChat
         | ActionKind::DeleteSideChat
         | ActionKind::AnswerSecretRequest
+        | ActionKind::AnswerOwnerAsk
+        | ActionKind::OwnerAskSettled
         | ActionKind::ComposerCard
         | ActionKind::AnswerRelayedApproval
         | ActionKind::SearchOpen
@@ -363,7 +368,10 @@ fn dispatch_action(
             // needed.
             ActionKind::SearchOpen => {
                 let query = action.param("query").and_then(serde_json::Value::as_str);
-                crate::extras::search::open_with_query(&mut state.extras.search, query);
+                let message = action
+                    .param("messageId")
+                    .and_then(serde_json::Value::as_str);
+                crate::extras::search::open_with_query(&mut state.extras.search, query, message);
                 Vec::new()
             }
             ActionKind::SearchQuery => {
@@ -491,6 +499,8 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -499,6 +509,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::SetAutopilot
         | ActionKind::RunChatExtensionAction
         | ActionKind::ApplyChatExtensionEffects
         | ActionKind::UndoChatExtension
@@ -507,7 +518,6 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
         | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
         | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetGbotDeskOpen
@@ -519,6 +529,8 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen
@@ -590,6 +602,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::SetAutopilot
             | ActionKind::RunChatExtensionAction
             | ActionKind::ApplyChatExtensionEffects
             | ActionKind::UndoChatExtension
@@ -598,7 +611,6 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SetBoostTab
             | ActionKind::RefreshBoosts
             | ActionKind::SaveAsBoost
-            | ActionKind::DismissBoostHint
             | ActionKind::DismissNativeSwitchOffer
             | ActionKind::SetCoordinatorQualityCollapsed
             | ActionKind::SetGbotDeskOpen
@@ -610,6 +622,8 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen

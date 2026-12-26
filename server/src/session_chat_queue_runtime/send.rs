@@ -186,6 +186,9 @@ struct CoordinatorNotes {
     /// (`coordinators/digest.rs`): push notes, worker self-updates, and user answers routed
     /// directly to worker threads. Info-only: never wakes an idle agent.
     digest: Option<(Vec<String>, String)>,
+    /// What finished workers left open when they closed (`coordinators/left_over_points.rs`). It
+    /// never goes on its own: a coordinator nobody writes to is woken once for all of it.
+    left_over: Option<(Vec<crate::coordinators::LeftOverPoint>, String)>,
 }
 
 impl CoordinatorNotes {
@@ -225,13 +228,14 @@ impl CoordinatorNotes {
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.withdrawn_pages.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.unlinked_pages.as_deref())
+            .chain(self.left_over.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
 }
 
 /// The notes that go under this message to an orchestrator (CDXC:Coordinators 2026-11-05 in
-/// coordinators/playbook.rs, CDXC:Coordinators 2026-11-13 in coordinators/drift.rs), and to any
+/// coordinators/playbook/, CDXC:Coordinators 2026-11-13 in coordinators/drift.rs), and to any
 /// session its post-compaction standing role note (agents/standing_role.rs) and the questions the
 /// user dismissed since its last note (session_chat_dismissed.rs).
 /// Only messages someone sent (the chat box, thread reports, `ghostex agents send`, queued rows)
@@ -320,6 +324,7 @@ fn coordinator_playbook_note(
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
         crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
     };
+    let left_over = crate::coordinators::untold_left_over_points(&db, &key);
     (playbook.is_some()
         || drift.is_some()
         || standing_role.is_some()
@@ -327,7 +332,8 @@ fn coordinator_playbook_note(
         || dismissed.is_some()
         || withdrawn_pages.is_some()
         || unlinked_pages.is_some()
-        || digest.is_some())
+        || digest.is_some()
+        || left_over.is_some())
     .then_some(CoordinatorNotes {
         playbook,
         drift,
@@ -337,6 +343,7 @@ fn coordinator_playbook_note(
         withdrawn_pages,
         unlinked_pages,
         digest,
+        left_over,
     })
 }
 
@@ -550,6 +557,9 @@ fn record_coordinator_playbook_note(
         if let Some((lines, _)) = &notes.digest {
             crate::coordinators::forget_coordinator_digest(&db, &key, lines);
         }
+        if let Some((points, _)) = &notes.left_over {
+            crate::coordinators::forget_left_over_points(&db, &key, points);
+        }
     }
 }
 
@@ -695,6 +705,8 @@ pub(crate) async fn send_session_chat_message_with_draft(
     // Who asked for a `/compact`, written down before it is typed (chat_compactions.rs).
     let compaction =
         crate::chat_compactions::record_request(&state.paths, project_id, session_id, text);
+    let named = source != SessionChatMessageSource::GhostexNote
+        && note_first_message_words(state, project_id, session_id, text);
     let sent = send_session_chat_message_locked(
         state,
         project_id,
@@ -710,6 +722,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
     .await;
     if sent.is_err() {
         crate::chat_compactions::withdraw_request(&state.paths, compaction);
+        take_back_first_message_words(state, project_id, session_id, named);
     }
     if sent.is_ok() {
         // Record real user requests before `settle_work_replies` consumes `sender_mark`

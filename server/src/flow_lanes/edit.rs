@@ -62,12 +62,11 @@ pub(crate) fn read(
     params: &Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    if flow_on(&state.paths) {
-        crate::flow_agent::notice_lanes_read(state);
-    }
     let document = read_flow_document(db)?;
     let mut answer = json!({
         "flowLanes": document.to_wire(),
+        // Chats are named by it in there.
+        "serverId": state.metadata.server_id,
         "signIns": super::space::browser_sign_ins(db),
     });
     if let Some(space) = params.get("space") {

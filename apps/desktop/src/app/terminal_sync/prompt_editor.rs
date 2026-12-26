@@ -6,10 +6,25 @@ use std::{fs, path::PathBuf};
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::terminal_links::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// Routes Stash Prompt to the input surface the user can currently see.
@@ -94,17 +109,13 @@ impl GhostexGpuiApp {
     /// view is "this project and its worktrees" and a selected prompt can be
     /// inserted back into this exact terminal. Unmapped local placeholder tabs
     /// still open the modal in all-projects browse mode.
-    pub(crate) fn open_gpui_stashed_prompts_modal_for_focused_agents_session(
+    pub(crate) fn open_gpui_stashed_prompts_modal_for_session(
         &mut self,
+        shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(shell_session_id) = self.focused_agents_or_companion_shell_session_id() else {
-            return false;
-        };
-        let key = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, mapped)| (*mapped == shell_session_id).then(|| key.clone()));
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let key = key.as_ref().and_then(|key| key.as_local());
         let modal = GpuiAppModalKind::StashedPrompts;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = serde_json::json!({
@@ -346,6 +357,18 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.wants_strip_project() {
+            let project = gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
+            return self.islands_with_code_of(project, cx, |this, cx| {
+                this.queue_remote_prompt_editor_request(
+                    key,
+                    connection_generation,
+                    delivery_target,
+                    window,
+                    cx,
+                )
+            });
+        }
         let context_is_current = self
             .remote_prompt_editor_context_for_delivery_target(delivery_target)
             .is_some_and(|(current_key, current_generation)| {

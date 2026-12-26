@@ -128,6 +128,22 @@ pub(crate) fn mark_answered(project_id: &str, session_id: &str, item: &str) -> O
     Some(Answering { key, number })
 }
 
+/// Its answer is taken back: it is listed again though the answer was just sent.
+pub(crate) fn unmark(project_id: &str, session_id: &str, item: &str) {
+    let key = (
+        project_id.to_string(),
+        session_id.to_string(),
+        item.to_string(),
+    );
+    marks().answering.remove(&key);
+}
+
+/// Whether an answer to it is on its way, waiting out its Undo or not.
+pub(crate) fn is_answering(project_id: &str, session_id: &str, item: &str) -> bool {
+    (marks().answering.keys())
+        .any(|(project, session, id)| project == project_id && session == session_id && id == item)
+}
+
 pub(crate) fn note_refusal(answering: &Answering, words: &str) {
     marks()
         .refused
@@ -151,11 +167,14 @@ fn print_of(
     let pages = crate::session_chat_resources::frame_index(db, project_id, session_id);
     let waiting = |page: &Value| page["kind"] == "page" && page["status"] == "waiting";
     let page = pages.iter().any(waiting);
-    if !(approval || questions || todos || page || coordinator) {
+    // Its own, and those of the threads that show theirs here.
+    let secrets = !crate::secret_requests::list_for_session(project_id, session_id).is_empty();
+    if !(approval || questions || todos || page || coordinator || secrets) {
         return None;
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (approval, questions).hash(&mut hasher);
+    crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
     // Every field the user's own marks and the agent's questions are kept in.
     for (name, value) in runtime.as_object().into_iter().flatten() {
         if name.starts_with("sessionChat") || name == crate::session_needs_you::RUNTIME_KEY {
@@ -197,7 +216,9 @@ pub(crate) async fn chat_of(
         "/api/readSessionChat".to_string(),
         uuid::Uuid::new_v4().to_string(),
         &body,
-        false,
+        // As the user reads it, so a secret request says it can be written back about. Whoever is
+        // answering is checked when the answer comes (`answerSecretRequest`).
+        true,
         false,
     ))
     .await;
@@ -225,9 +246,34 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed}], count}`.
+/// The unread pings of a project's chats, by session, each with the rows folded into it.
+pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
+    let Ok(kept) = kept().lock() else {
+        return Vec::new();
+    };
+    kept.iter()
+        .filter(|(key, _)| key.0 == project_id)
+        .filter_map(|(key, kept)| {
+            let ids: Vec<String> = kept.items.as_ref()?["pings"]
+                .as_array()?
+                .iter()
+                .filter(|item| item["unread"] == true)
+                .flat_map(|item| {
+                    let copies = item["copyIds"].as_array().into_iter().flatten();
+                    std::iter::once(text(item, "id"))
+                        .chain(copies.filter_map(Value::as_str))
+                        .map(str::to_string)
+                })
+                .collect();
+            (!ids.is_empty()).then(|| (key.1.clone(), ids))
+        })
+        .collect()
+}
+
+/// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed,
+/// suggestions, marksPingsRead}], count}`.
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
-    let (seen, projects) = crate::server::blocking_section(|| look_over(state)).await?;
+    let (seen, projects, saved) = crate::server::blocking_section(|| look_over(state)).await?;
     {
         let mut kept = kept()
             .lock()
@@ -254,12 +300,26 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
         });
         futures_util::future::join_all(reads).await;
     }
-    Ok(grouped(state, &seen, &projects))
+    // Asked for once the chats are read, so an answer given meanwhile is not shown as open.
+    let mut own = super::approvals::rows(state);
+    for (project_id, rows) in saved {
+        own.entry(project_id).or_default().extend(rows);
+    }
+    Ok(grouped(state, &seen, &projects, own))
 }
 
 /// Every session that may have something open, and the projects by id.
 #[allow(clippy::type_complexity)]
-fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), String> {
+fn look_over(
+    state: &AppState,
+) -> Result<
+    (
+        Vec<Seen>,
+        Vec<(String, String)>,
+        HashMap<String, Vec<Value>>,
+    ),
+    String,
+> {
     let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     // CDXC:Inbox 2026-12-24 WHY: a coordinator's questions reach its chat through its panel, which
@@ -337,24 +397,95 @@ fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), Str
             })
         })
         .collect();
-    Ok((seen, projects))
+    Ok((
+        seen,
+        projects,
+        // A refresh also acknowledges answers already sent to live chats.
+        // A failed recovery lookup must not make those sends appear to fail.
+        saved_answers(&db).unwrap_or_else(|error| {
+            eprintln!("Inbox could not read saved answers: {error}");
+            HashMap::new()
+        }),
+    ))
 }
 
-fn grouped(state: &AppState, seen: &[Seen], projects: &[(String, String)]) -> Value {
+/// The user's answers whose chat was deleted before it took them, one row each.
+///
+/// CDXC:Inbox 2026-12-26 DECISION: Q2982, the user picked "One normal row": "One line like the others, with your words in it. Copy and Remove are in its three dots." (Replaces Q2776, 2026-12-25, a taller row with its own buttons.) They are only shown: never reassign or send one.
+///
+/// The live chat list omits stopped chats too, so absence is checked against storage in the same read as the queue. A chat that moved to another project was not deleted: its old address leads to it, and what an older version left waiting there is not listed.
+fn saved_answers(db: &rusqlite::Connection) -> rusqlite::Result<HashMap<String, Vec<Value>>> {
+    let mut statement = db.prepare(
+        "SELECT projectId, sessionId, promptId, text, createdAt
+        FROM session_chat_queued_prompts q
+        WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.projectId=q.projectId AND s.sessionId=q.sessionId)
+        ORDER BY createdAt DESC, promptId",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut saved = HashMap::<String, Vec<Value>>::new();
+    while let Some(row) = rows.next()? {
+        let (project, session): (String, String) = (row.get(0)?, row.get(1)?);
+        if crate::no_project::has_moved(&project, &session) {
+            continue;
+        }
+        let words: String = row.get(3)?;
+        let Some(answer) = crate::session_chat_queue_stranded::user_answer(&words) else {
+            continue;
+        };
+        let when: String = row.get(4)?;
+        let at = chrono::DateTime::parse_from_rfc3339(&when)
+            .ok()
+            .map(|t| t.timestamp_millis());
+        let id: String = row.get(2)?;
+        saved.entry(project).or_default().push(json!({
+            "id": format!("saved-answer:{id}"), "sessionId":session, "kind":"savedAnswer",
+            "title":format!("Not sent: {}", answer.line),
+            "detail":"This chat was deleted. You can still copy your answer.",
+            "at":at, "unread":false, "command":answer.words,
+            "menu":[{"action":"copyCommand","label":"Copy answer"}],
+            // `op: "removeAnswers"` takes the row away and brings it back.
+            "removable":true
+        }));
+    }
+    Ok(saved)
+}
+
+fn grouped(
+    state: &AppState,
+    seen: &[Seen],
+    projects: &[(String, String)],
+    // Rows that are not read from a chat.
+    mut own: HashMap<String, Vec<Value>>,
+) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
-        return json!({ "projects": [], "count": 0 });
+        return json!({ "projects": [], "count": 0, "restores": true, "restoresClosed": true, "takesBack": true });
     };
     let mut marks = marks();
     marks
         .refused
         .retain(|_, (at, _)| at.elapsed() < REFUSAL_SHOWN);
+    // Where a request is listed under the thread that asked: in the chat it is forwarded to.
+    let mut forwarded: Vec<(&str, &str)> = Vec::new();
+    for seen in seen {
+        let items = kept.get(&seen.key).and_then(|kept| kept.items.as_ref());
+        for item in items
+            .and_then(|items| items["pings"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            if item["secret"]["forwarded"] == true {
+                forwarded.push((&seen.key.0, text(item, "id")));
+            }
+        }
+    }
     let mut count = 0;
     let mut listed = Vec::new();
     for (project_id, name) in projects {
         let muted = choice.muted.contains(project_id);
         let left_out = choice.left_out.contains(project_id);
         let (mut pings, mut finished, mut snoozed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut suggestions = Vec::new();
         for seen in seen.iter().filter(|seen| seen.key.0 == *project_id) {
             let Some(items) = kept.get(&seen.key).and_then(|kept| kept.items.as_ref()) else {
                 continue;
@@ -363,6 +494,7 @@ fn grouped(state: &AppState, seen: &[Seen], projects: &[(String, String)]) -> Va
                 ("pings", &mut pings),
                 ("finished", &mut finished),
                 ("snoozed", &mut snoozed),
+                ("suggestions", &mut suggestions),
             ] {
                 for item in items[field].as_array().into_iter().flatten() {
                     let key = (
@@ -389,13 +521,30 @@ fn grouped(state: &AppState, seen: &[Seen], projects: &[(String, String)]) -> Va
                 }
             }
         }
+        pings.extend(own.remove(project_id).unwrap_or_default());
+        pings.retain(|item| !choice.removed_answers.contains(text(item, "id")));
+        // A linked session keeps its own rows here, and its request shows in its Lead's chat too,
+        // maybe in another project: only that row stays, unless its project is not looked at.
+        pings.retain(|item| {
+            item["kind"] != "secret"
+                || item["secret"]["forwarded"] == true
+                || !forwarded.iter().any(|(project, id)| {
+                    *id == text(item, "id")
+                        && (project == project_id
+                            || projects.iter().any(|(listed, _)| listed == project)
+                                && !choice.muted.contains(*project)
+                                && !choice.left_out.contains(*project))
+                })
+        });
         let known = muted || left_out;
-        if pings.is_empty() && finished.is_empty() && snoozed.is_empty() && !known {
+        let nothing = pings.is_empty() && finished.is_empty() && snoozed.is_empty();
+        if nothing && suggestions.is_empty() && !known {
             continue;
         }
-        // What waits now first (an approval names no time), then the newest.
-        pings.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(i64::MAX)));
-        finished.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+        pings.sort_by_key(ping_order);
+        for rows in [&mut finished, &mut suggestions] {
+            rows.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+        }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
         if !known {
             count += unread;
@@ -409,9 +558,25 @@ fn grouped(state: &AppState, seen: &[Seen], projects: &[(String, String)]) -> Va
             "pings": pings,
             "finished": finished,
             "snoozed": snoozed,
+            "suggestions": suggestions,
+            "marksPingsRead": true,
         }));
     }
-    json!({ "projects": listed, "count": count })
+    // This gxserver marks a seen item unread again (`restore`, server/inbox_http.rs).
+    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true })
+}
+
+/// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what
+/// gxserver itself is asked for; then what waits now (an approval names no time), then the newest.
+fn ping_order(item: &Value) -> (u8, i64) {
+    let at = item["at"].as_i64();
+    if item["kind"] == "secret" {
+        (0, at.unwrap_or(0))
+    } else if item["approvalRequest"].is_object() {
+        (1, at.unwrap_or(0))
+    } else {
+        (2, at.map_or(i64::MIN, |at| -at))
+    }
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

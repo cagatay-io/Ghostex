@@ -5,7 +5,7 @@ pub(crate) use workarea::*;
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::prelude::*;
 
 pub(crate) const DEFAULT_BROWSER_URL: &str = "https://www.google.com";
 
@@ -159,6 +159,10 @@ bottom edge (`workarea_header_bottom_y`) is the only anchor now, and `TITLEBAR_H
 SEE-ALSO: apps/desktop/src/app/render/workarea_header/, apps/desktop/src/app/render/root.rs.
 */
 pub(crate) const WORKAREA_HEADER_HEIGHT: f32 = 36.0;
+
+/// CDXC:GxAir 2026-12-26 DECISION:
+/// User, of the chat's name pill in Gx Air: it "is touching the top border pls fix". Its row is taller than Gx Max's, so the 30pt pill has 10pt of clear room above it and below it.
+pub(crate) const GX_AIR_HEADER_HEIGHT: f32 = 50.0;
 
 /*
 CDXC:Titlebar 2026-09-20 WHY:

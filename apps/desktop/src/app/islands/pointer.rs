@@ -60,6 +60,14 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
     let (entity, over) = (stage.clone(), lid);
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture && over.is_hovered(window) {
+            // The strip keeps a press that brings an island forward, so the menu never hears it.
+            if let Some(app) = entity.read(cx).app.upgrade() {
+                app.update(cx, |app, cx| {
+                    if app.native_sidebar.menu.is_some() {
+                        app.dismiss_native_sidebar_menu_by_press(event.position, window, cx);
+                    }
+                });
+            }
             let taken = entity.update(cx, |stage, cx| stage.press(event, window, cx));
             if taken {
                 take(window, cx);
@@ -96,7 +104,7 @@ impl GhostexGpuiApp {
         self.islands
             .stage
             .clone()
-            .filter(|_| self.islands_on() && self.islands_inbox().is_none())
+            .filter(|_| self.islands_on() && !self.islands_covered())
     }
 
     /// Whether a swipe with the keys for it held (app/swipe_keys.rs) moves the strip from here:
@@ -150,10 +158,12 @@ impl IslandsStage {
             shift: keys.shift,
             always: false,
             sideways,
+            at: self.driver.scrolled_at(),
         });
         self.swipe_went(route);
         let taken = route == Route::Taken;
-        if taken || self.driver.moving {
+        // Fingers that lift without a swipe send the strip they held on its way too.
+        if taken || self.driver.moving || self.scene.gliding() {
             self.wake(window, cx);
         }
         taken
@@ -182,6 +192,7 @@ impl IslandsStage {
             shift: event.modifiers.shift,
             always: true,
             sideways: Sideways::Strip,
+            at: self.driver.scrolled_at(),
         });
         self.wake(window, cx);
     }
@@ -233,19 +244,13 @@ impl IslandsStage {
     ) -> bool {
         self.catch_up();
         self.scene.finish_pinch();
+        self.scene.stop_coasting();
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
-        // Beside the field of a lane's name.
-        let named = self.naming.as_ref().map(|naming| Hit::Label(naming.lane));
-        if named.is_some_and(|label| label != hit) {
-            self.end_naming(true, cx);
-        }
         match hit {
-            // Theirs, as buttons and fields.
-            Hit::Label(_) | Hit::NewLane => false,
             // The window moves with it, and nothing has the keyboard any more.
-            Hit::Nothing => {
+            Hit::Nothing | Hit::Label(_) => {
                 if left && self.scene.focused().is_some() {
                     self.scene.blur();
                     self.wake(window, cx);
@@ -411,7 +416,7 @@ impl IslandsStage {
         if moved {
             self.note_change();
         }
-        self.taken_away(window, cx);
+        self.taken_away(cx);
         self.wake(window, cx);
         moved
     }

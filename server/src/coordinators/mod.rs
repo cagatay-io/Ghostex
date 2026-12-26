@@ -1,5 +1,5 @@
 //! Coordinators: one agent session the user talks to, which starts, briefs and supervises thread
-//! sessions and reports back. The supervisor's clock is `server/coordinator_runtime.rs`.
+//! sessions and reports back. The supervisor's clock is `server/coordinator_runtime/`.
 
 mod active_pipeline;
 mod ask_guard;
@@ -8,13 +8,15 @@ mod board;
 mod brief;
 mod brief_import;
 mod card_wake;
+mod card_words;
+mod clear_yes;
 mod close;
 mod coming_pages;
 mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
 mod control_direct;
-pub(crate) use control::{apply_controls, AUTO_COMPUTER};
+pub use control::{apply_controls, AUTO_COMPUTER};
 mod copy_from;
 mod create;
 mod customize;
@@ -33,8 +35,10 @@ mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
 mod import;
+mod last_line;
 mod later_hygiene;
 mod launch_env;
+mod left_over_points;
 mod link_purpose;
 mod live;
 mod main_coordinator;
@@ -46,6 +50,7 @@ mod progress_row;
 mod project_checks;
 mod promote;
 mod question_ping;
+mod question_waits;
 mod quiet_turn_end;
 mod read_grants;
 mod read_only;
@@ -79,7 +84,7 @@ mod state;
 mod stop_guard;
 mod stopped_by_restart;
 mod subagent_output;
-pub(crate) mod task_wait;
+pub mod task_wait;
 mod thread_messages;
 mod thread_reads;
 mod thread_rules;
@@ -104,6 +109,8 @@ pub use auto_sleep::*;
 pub use board::*;
 pub use brief::*;
 pub(crate) use card_wake::*;
+pub use card_words::*;
+pub(crate) use clear_yes::{approval_in, approval_on_page, Approval};
 pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;
@@ -137,12 +144,14 @@ pub use import::{
 };
 pub use later_hygiene::*;
 pub use launch_env::*;
-pub(crate) use link_purpose::*;
+pub use left_over_points::*;
+pub use link_purpose::*;
 pub use live::*;
 pub use main_coordinator::*;
 pub(crate) use open_points::*;
 pub use panel::*;
 pub use playbook::*;
+pub(crate) use playbook::{read_metadata, write_metadata};
 pub use presentation::*;
 pub(crate) use progress_row::{
     note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
@@ -150,9 +159,11 @@ pub(crate) use progress_row::{
 pub use project_checks::*;
 pub use promote::*;
 pub(crate) use question_ping::*;
+pub(crate) use question_waits::*;
 pub(crate) use quiet_turn_end::*;
 pub use read_grants::*;
 pub use read_only::*;
+pub(crate) use records::coordinator_threads_active_writers;
 pub use records::*;
 pub use relay::*;
 pub use remote_relay::*;
@@ -199,11 +210,14 @@ pub use title::*;
 pub(crate) use turns::read_turn_starts;
 pub use user_lists::*;
 pub use v2_numbers_page::*;
+pub(crate) use v2_rollout::rollout_write_generation;
 pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub use work::*;
-pub(crate) use work::{clear_window_target_for_coordinator, open_window_targets};
+pub(crate) use work::{
+    clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,
+};
 pub use work_prune::prune;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;

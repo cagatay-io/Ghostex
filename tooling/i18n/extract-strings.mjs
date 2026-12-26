@@ -20,6 +20,8 @@ import { join, relative } from 'node:path';
 const root = new URL('../..', import.meta.url).pathname;
 const SOURCES = [
   'apps/desktop/src/app/native_chat/unsend.rs',
+  'apps/desktop/src/app/native_inbox/page_actions.rs',
+  'apps/desktop/src/app/gx_air',
   'apps/desktop/src/app/islands',
   'apps/desktop/src/app/sidebar_rail/window_modes.rs',
   'apps/desktop/src/app/window',
@@ -30,14 +32,16 @@ const SOURCES = [
   'apps/desktop/src/app/helpers/titlebar',
   'packages/gx-chat-core/src/composer/delivery_card.rs',
   'packages/gx-chat-core/src/composer/delivery_words.rs',
+  'packages/gx-chat-core/src/extras/page_menu.rs',
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
+  'packages/gx-protocol/src/suggestion_types.rs',
   'packages/settings-catalog/src',
 ];
 /** Where a literal passed straight to `tr` or `tr_args` counts, whatever surface draws it. */
-const CALL_SOURCES = ['apps/desktop/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
+const CALL_SOURCES = ['apps/desktop/src', 'apps/gpui-web/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
 /** The sentences gxserver sends finished, which the app translates where it draws them (`tr_sent`). */
 const SENT = 'packages/i18n/src/sent.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */

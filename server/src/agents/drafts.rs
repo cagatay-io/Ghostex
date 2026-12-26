@@ -9,8 +9,8 @@ every client instead of only on the machine that created it.
 The whole feature hangs off ONE marker: `runtimeSettings.draftStatus = "draft"`.
 It is written at creation (`GxserverCreateSessionParams.draft`) and REMOVED —
 never set to a second value — the moment the first user prompt actually reaches
-the agent. A promoted draft is byte-for-byte an ordinary session; there is no
-"was a draft" state to reason about anywhere downstream.
+the agent. A promoted draft is an ordinary session; the one thing it keeps is
+`firstPromptTitle`, the words its row showed, until it has a title of its own.
 
 This module owns the marker, the promotion choke point, the draft-derived
 display title, the agent list the composer's "Agents" section renders, and the
@@ -38,7 +38,6 @@ use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 
 pub(crate) const DRAFT_STATUS_KEY: &str = "draftStatus";
 pub(crate) const DRAFT_STATUS_DRAFT: &str = "draft";
-
 /// Sidebar rows are one line; anything past this is noise the tooltip already
 /// carries. Measured in CHARACTERS, not bytes, so a prompt written in any
 /// script clamps to the same visual length.
@@ -255,17 +254,20 @@ pub(crate) fn promote_draft_session(
 The sidebar row's title while a draft waits: the first non-blank line of the
 text the user has typed, so a draft reads as what it is about instead of as
 "Claude Session". Projection-level only — the durable `title` stays the agent
-default, which is what a promoted draft goes back to showing.
+default, and a promoted draft keeps these words until its made title arrives
+(`first_prompt_display_title` in provisional_title.rs).
 */
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
+    let content = clip(content);
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
     // A quote pill is what the message answers; its link would show as raw text.
     let content = ghostex_gx_chat_core::composer::quote_pills::without_quote_pills(&content);
+    let content = without_secrets(&content);
     let line = content
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())?;
+        .find(|line| line.chars().any(char::is_alphanumeric) && !line.starts_with("-----"))?;
     let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
         return None;

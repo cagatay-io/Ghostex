@@ -258,6 +258,7 @@ impl GhostexGpuiApp {
 
     /// Makes what could not be made before: Chromium has started, or a computer is connected.
     pub(crate) fn retry_island_pages(&mut self, cx: &mut Context<Self>) {
+        self.island_view_pages_due(cx);
         let waits = |page: &IslandPage| page.surface.is_none();
         if self.islands_on() && self.islands.pages.values().any(waits) {
             self.islands_reconcile(cx);
@@ -462,7 +463,12 @@ impl GhostexGpuiApp {
                         let go = placement == cef::BrowserPopupPlacement::Selected
                             && app.islands.focused == by;
                         let reuse = GpuiBrowserRendererOpenReuse::None;
-                        app.islands_open_page(page.project, url, reuse, Near::Island(by), go, cx);
+                        let near = Near::Island(by);
+                        // A site of another computer opens its own pages there too.
+                        let machine = app
+                            .island_page_tab(&page)
+                            .and_then(|tab| tab.remote_machine_id.clone());
+                        app.islands_open_page_on(machine, page.project, url, reuse, near, go, cx);
                     });
                 })
                 .detach();
@@ -578,7 +584,10 @@ impl GhostexGpuiApp {
                 self.show_island_page_history(id, cx);
                 false
             }
-            PageEvent::AnnotateRequested => false,
+            PageEvent::AnnotateRequested => {
+                self.ask_island_page(id, PageWish::Annotate, cx);
+                false
+            }
         };
         if let Some(new) = visit {
             self.record_island_page_visit(id, page, new);
@@ -590,7 +599,6 @@ impl GhostexGpuiApp {
             self.islands_reconcile(cx);
         }
         if changed {
-            self.islands_list_lone_pages(cx);
             cx.notify();
         }
     }
@@ -617,6 +625,7 @@ impl GhostexGpuiApp {
             title: SharedString::from(crate::app::screenshot_mode::masked_string(title)),
             icon: None,
             view_icon: None,
+            view_rows: Vec::new(),
             terminal: false,
             page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             dot: None,

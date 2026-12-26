@@ -18,9 +18,10 @@ USAGE
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
-                              [--details "<markdown>"] [--availability "<pill>"] [--review "<what to check>"]
+                              [--availability "<pill>"] [--review "<what to check>"]
                               [--coordinator <ref>] [--json]
-  ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
+  ghostex coordinator suggest "<short idea>" [--type "<save time|bug|risk|save usage|clean up|idea>"]
+                              [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
   ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
@@ -111,6 +112,9 @@ USAGE
   ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
                               "<rule text>" [--coordinator <ref>] [--json]
   ghostex coordinator rule remove <SR1> [--coordinator <ref>] [--json]
+    after-approval rules start only on the user's clear yes ("Yes", "Approve", "Merge both").
+    After No, Skip, "Not yet" or a yes with a condition the work waits on the user's Inbox card
+    "Work waits for your yes": don't start it yourself. Any other answer starts nothing.
   ghostex coordinator set-goal <text> [--coordinator <ref>]
   ghostex coordinator set-instructions (<text> | --body-file <path|->) [--coordinator <ref>]
   ghostex coordinator edit [--goal=<text>] [--instructions=<text>] [--notes-json=<json>]
@@ -153,7 +157,12 @@ WHAT A COORDINATOR IS
   sound); any other agent session gets that after 8 minutes. A thread that ended
   its turn waiting on a background job (job notifications it never took, or a job
   that no longer runs) is nudged and reported the same way after 10 minutes
-  without a new turn. `coordinator status`
+  without a new turn. A script that still runs is not a finished job, however
+  long it runs: in the agent's background tool, as a Monitor, in a Quick terminal
+  or detached (setsid, nohup). A thread that answered that nudge with nothing new
+  is not nudged again until a job ends or a message arrives, and its answer
+  reaches the coordinator in the summary under its next message instead of waking
+  it. `coordinator status`
   shows when each working thread started and last showed output. The coordinator
   never has to poll. Its role is the coordinator playbook: its first message
   always starts with "Read and adhere to this skill: run `ghostex coordinator
@@ -465,7 +474,7 @@ WORK ITEMS
   thread, a rebuild, a release step or a question is never an item: attach it
   to one (--thread, item step, item ask). The Work panel lists every item by
   who has the ball; what needs the user sits as rows above their chat box,
-  under a header with the counts (the header's Work button opens the panel), where
+  under a header with the counts (Work in the chat's ⋯ menu opens the panel), where
   they answer, Reply in their own words, Dismiss or Snooze; under the reply
   one line says what the turn changed. An answer or Reply arrives as "W7 Q12: <answer>" and is
   already recorded; a Dismiss withdraws the ask for good. A Needs you item
@@ -570,8 +579,8 @@ WORK ITEMS
   rebuild or update of Ghostex on this computer), or a due date (--until
   YYYY-MM-DD, with optional --every 7d|1w|14d|30d|daily|weekly|monthly for
   repeating chores); plain free-text waits like "after 12.9.0" are refused.
-  repeat --on for each thing. A question wait unanswered for 24 hours moves to
-  Needs you. Due dates fire on the day (listed first in item list --check), and
+  repeat --on for each thing. After 24 hours the question itself shows again as
+  a reminder; if it is answered or gone the wait ends and you are told. Due dates fire on the day (listed first in item list --check), and
   item done re-arms a repeating chore to its next due date (pass --final to stop
   repeating). Dropped items clear their waits and never return as delivered.
   ghostex show refuses pages whose
@@ -591,9 +600,10 @@ WORK ITEMS
   coordinators, done refuses task-instruction titles (pass `--headline "<2 to 6
   plain words>"` to override) and bare internal refs (`Q#`, `W#`, `R#`, thread
   IDs, 7+ char commit hashes) in user text; move internal bookkeeping into
-  `--note "<bookkeeping>"` so it stays collapsed inside Details alongside links
-  and `--landed` turns into a plain availability label with one footer action
-  link. It refuses while an attached thread is still working/waiting or a linked
+  `--note "<bookkeeping>"`, which the user does not read (it is under For agents
+  in the card's three dots, with the links). Say what was not tested in the
+  summary: done refuses when only the note says it. `--landed` turns into a plain
+  availability label with one footer action link. It refuses while an attached thread is still working/waiting or a linked
   PR is open/draft (pass --force to override), and `item edit --status finished`
   directs to `item done`.
   From a v2 coordinator's thread, done finishes silently (without waking the
