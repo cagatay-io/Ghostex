@@ -166,7 +166,6 @@ impl GhostexGpuiApp {
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
         // Words to look for are looked for in Gx Max's settings, which have them all.
-        #[cfg(not(ghostex_web))]
         if self.gx_air_on() && request.initial_search_query.is_none() {
             request.show_air();
         }
@@ -512,6 +511,11 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+            }
+            SettingsModalCommand::SwitchToGxMax => {
+                self.defer_in_main_window(cx, |app, window, cx| {
+                    app.set_gx_air_on(false, window, cx);
+                });
             }
             SettingsModalCommand::OpenThemeSettings => {
                 self.open_gpui_settings_modal(

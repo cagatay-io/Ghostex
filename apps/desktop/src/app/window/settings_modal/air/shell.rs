@@ -15,7 +15,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, point, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::json;
 
 const LIST_WIDTH: f32 = 218.0;
 const LIST_PADDING: f32 = 13.0;
@@ -94,10 +93,9 @@ impl GpuiSettingsModalWindow {
             list_item(p, page.id(), title, picture, 17.0, Some(page == tab), press)
         });
         let to_max = bind_press(cx, |shell: &mut Self, _, cx| {
-            shell.store.update(cx, |store, cx| {
-                let message = json!({ "type": ghostex_gx_core::GX_AIR_MESSAGE_TYPE, "on": false });
-                store.post_message(message, cx);
-            });
+            shell
+                .store
+                .update(cx, |store, cx| store.switch_to_gx_max(cx));
         });
         let max = "Switch to Gx Max";
         v_flex()

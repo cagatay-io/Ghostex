@@ -1075,6 +1075,8 @@ pub(crate) enum SettingsModalCommand {
     OpenThemeEditor,
     /// Closes the floating Theme Editor and opens Settings > Themes (Q4386).
     OpenThemeSettings,
+    /// From Gx Air's settings.
+    SwitchToGxMax,
     /// A sign-in the Accounts page started finished after the page closed: show Settings at
     /// Accounts (`tabs/accounts/sign_in_watch.rs`).
     OpenAccounts,

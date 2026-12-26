@@ -576,6 +576,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             }
             SettingsModalCommand::OpenThemeEditor => eprintln!("open theme editor"),
             SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
+            SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
             SettingsModalCommand::OpenAccounts => eprintln!("open accounts"),
             SettingsModalCommand::SaveOpenForms(stored) => eprintln!("open forms: {stored:?}"),
         }
@@ -1011,6 +1012,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     let host: SettingsModalHost = Rc::new(|command, cx| match command {
         SettingsModalCommand::Close => cx.quit(),
         SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
+        SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
         _ => {}
     });
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")

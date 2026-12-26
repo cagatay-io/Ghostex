@@ -868,6 +868,10 @@ impl SettingsStore {
         (self.host)(SettingsModalCommand::OpenThemeSettings, cx);
     }
 
+    pub(crate) fn switch_to_gx_max(&self, cx: &mut App) {
+        (self.host)(SettingsModalCommand::SwitchToGxMax, cx);
+    }
+
     // ---- what the app pushes -----------------------------------------------------------------
 
     /// Updates the cached macOS Read Aloud voice choices when warmed asynchronously after open.
