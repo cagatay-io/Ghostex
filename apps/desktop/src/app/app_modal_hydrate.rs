@@ -1,7 +1,8 @@
 // The gxserver half of the app-modal hydrate, held between opens so an open does not wait on gxserver.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// CDXC:AppModal 2026-09-26 WHY:
@@ -11,7 +12,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> serde_json::Value {
-        let active_project_id = self.gpui_app_modal_hydrate_active_project_id();
+        let active_project_id = self.gpui_app_modal_active_project_id();
         let held = self
             .app_modal_gxserver_hydrate
             .as_ref()
@@ -53,7 +54,7 @@ impl GhostexGpuiApp {
         // needs no gxserver data.
         self.refresh_native_settings_modal_palette(cx);
         self.refresh_gpui_onboarding_palette(cx);
-        let active_project_id = self.gpui_app_modal_hydrate_active_project_id();
+        let active_project_id = self.gpui_app_modal_active_project_id();
         let held = self
             .app_modal_gxserver_hydrate
             .as_ref()
@@ -88,7 +89,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.app_modal_gxserver_hydrate_refreshing = true;
-        let active_project_id = self.gpui_app_modal_hydrate_active_project_id();
+        let active_project_id = self.gpui_app_modal_active_project_id();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let hydrate = background
@@ -109,7 +110,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.app_modal_gxserver_hydrate_refreshing = false;
-        if hydrate.active_project_id != self.gpui_app_modal_hydrate_active_project_id() {
+        if hydrate.active_project_id != self.gpui_app_modal_active_project_id() {
             self.refresh_gpui_app_modal_gxserver_hydrate(cx);
             return;
         }
@@ -124,17 +125,12 @@ impl GhostexGpuiApp {
             GpuiAppModalHydrateResend::Waiting { sent, stale: false } => {
                 // The settings are read again here: a later save may have landed since the change.
                 if sent.as_ref() != Some(&hydrate)
-                    && hydrate.active_project_id == self.gpui_app_modal_hydrate_active_project_id()
+                    && hydrate.active_project_id == self.gpui_app_modal_active_project_id()
                 {
                     let message = self.gpui_app_modal_sidebar_state_message_for_hydrate(&hydrate);
                     self.send_gpui_app_modal_sidebar_state(message, cx);
                 }
             }
         }
-    }
-
-    fn gpui_app_modal_hydrate_active_project_id(&self) -> Option<String> {
-        gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
-            .map(str::to_string)
     }
 }

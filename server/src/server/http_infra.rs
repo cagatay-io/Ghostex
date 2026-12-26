@@ -91,7 +91,7 @@ fn open_files_report() -> Option<crate::protocol::OpenFilesReport> {
 /// The identity clients compare with the installed build. A daemon still running a replaced image
 /// must not claim the build that replaced it, or the app keeps it (see `running_image_superseded`).
 fn reported_build_identity(state: &AppState) -> String {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if crate::platform::process::running_image_superseded() {
         return format!("{}:superseded", state.build_identity);
     }
@@ -115,6 +115,9 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
         || endpoint_path == crate::feedback::FEEDBACK_BRIEF_ENDPOINT
     {
         crate::constants::GXSERVER_FEEDBACK_BODY_LIMIT_BYTES
+    } else if endpoint_path == "/api/setProjectIcon" {
+        // A picture of up to 8 MB, base64; what is stored of it is a few kilobytes.
+        12 * 1024 * 1024
     } else if endpoint_path == "/api/runProjectDocsAction" {
         3 * 1024 * 1024
     } else if endpoint_path == crate::theme::THEME_SUBMIT_ENDPOINT {

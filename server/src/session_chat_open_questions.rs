@@ -250,7 +250,11 @@ pub(crate) struct Ledger {
     asking: Vec<(ChatMessage, usize)>,
     /// The forms and pages whose answers are in the transcript.
     answered: Vec<String>,
-    /// Where each answers message starts in the file, by form or page id.
+    /// The pages whose answers the user took back (visual_pages/take_back.rs) as of the last
+    /// [`read_open`]: the transcript keeps their answers for good, and they count for nothing.
+    taken_back: Arc<HashSet<String>>,
+    /// Where each answers message starts in the file, by form or page id: the last one, since a
+    /// page can be answered again.
     answers_at: HashMap<String, u64>,
     /// How many messages the user (or anyone) sent.
     turns: usize,
@@ -1745,6 +1749,23 @@ pub(crate) fn read_published_page_ids(
     read_id_list(db, project_id, session_id, PUBLISHED_KEY)
 }
 
+/// A page that came with its chat from another computer (joined_chat/open_asks.rs). Its person was
+/// told about it there, so it is listed here without another notification.
+pub(crate) fn note_moved_in_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+    page_id: &str,
+) {
+    note_published_page(state, db, key, page_id);
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        let mut notified = read_id_list(db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY);
+        notified.push(page_id.to_string());
+        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY, &notified);
+        Ok(())
+    });
+}
+
 /// Records `page_id` as published by `key` via `ghostex show` and updates the cached tag map.
 pub(crate) fn note_published_page(
     state: &AppState,
@@ -2307,10 +2328,15 @@ pub(crate) fn list_unpasted_pages(
         .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
         .map(|entry| entry.id)
         .collect();
+    // The user took its answer back: the agent hears about the page when it is sent again.
+    let taken_back = crate::visual_pages::taken_back_pages(root_dir);
     let now = now_ms();
     let mut out = Vec::new();
     for id in ids {
-        if pasted.contains(&id) || removed.iter().any(|r| r == &id) {
+        if pasted.contains(&id)
+            || removed.iter().any(|r| r == &id)
+            || taken_back.contains(&id.to_ascii_lowercase())
+        {
             continue;
         }
         let Some(summary) =
@@ -2513,7 +2539,7 @@ impl Ledger {
                     let answers_ids = answers_page_ids(&text);
                     for id in &answers_ids {
                         if let Some(at) = message.byte_offset {
-                            self.answers_at.entry(id.clone()).or_insert(at);
+                            self.answers_at.insert(id.clone(), at);
                         }
                         self.answered.push(id.clone());
                         self.cached_tag_states = None;
@@ -2585,6 +2611,42 @@ impl Ledger {
         self.cached_entry_states.clear();
     }
 
+    /// Every form and page asked, settled by the answers the transcript holds and `also_answered`,
+    /// but for those the user took back.
+    fn settled(
+        &self,
+        also_answered: &[String],
+    ) -> Vec<ghostex_gx_chat_core::transcript::open_questions::Asker> {
+        let counts = |id: &&String| {
+            self.taken_back.is_empty() || !self.taken_back.contains(&id.to_ascii_lowercase())
+        };
+        let answered: Vec<String> = self
+            .answered
+            .iter()
+            .chain(also_answered)
+            .filter(counts)
+            .cloned()
+            .collect();
+        let back = |entry: &Found| matches!(entry, Found::Answers(id, _) if !counts(&id));
+        if self.taken_back.is_empty() || !self.found.iter().any(back) {
+            return settle_askers(&self.found, &answered);
+        }
+        let found: Vec<Found> = (self.found.iter())
+            .filter(|entry| !back(entry))
+            .cloned()
+            .collect();
+        settle_askers(&found, &answered)
+    }
+
+    /// Takes over which pages' answers are taken back now.
+    fn note_taken_back(&mut self, pages: Arc<HashSet<String>>) {
+        if *self.taken_back != *pages {
+            self.taken_back = pages;
+            self.cached_tag_states = None;
+            self.invalidate_settled_cache();
+        }
+    }
+
     /// The open forms and pages, given the answers waiting in the queue or sent from a page.
     #[allow(dead_code)]
     fn open(
@@ -2608,9 +2670,7 @@ impl Ledger {
             .iter()
             .map(|(message, turn)| (message.id.as_str(), *turn))
             .collect();
-        let mut answered = self.answered.clone();
-        answered.extend(also_answered.iter().cloned());
-        let mut found = settle_askers(&self.found, &answered);
+        let mut found = self.settled(also_answered);
         apply_cli_withdrawals(&mut found, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut found {
@@ -2687,9 +2747,7 @@ impl Ledger {
         page_answered: impl Fn(&str) -> bool,
         cli_withdrawn: &HashMap<String, i64>,
     ) -> HashMap<String, TagState> {
-        let mut answered = self.answered.clone();
-        answered.extend(also_answered.iter().cloned());
-        let mut settled = settle_askers(&self.found, &answered);
+        let mut settled = self.settled(also_answered);
         apply_cli_withdrawals(&mut settled, cli_withdrawn);
         for asker in &mut settled {
             if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
@@ -2725,9 +2783,7 @@ impl Ledger {
         page_answered: impl Fn(&str) -> bool,
         cli_withdrawn: &HashMap<String, i64>,
     ) -> Vec<SettledEntryState> {
-        let mut answered = self.answered.clone();
-        answered.extend(also_answered.iter().cloned());
-        let mut settled = settle_askers(&self.found, &answered);
+        let mut settled = self.settled(also_answered);
         apply_cli_withdrawals(&mut settled, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut settled {
@@ -2903,6 +2959,7 @@ fn read_open(
         agent,
         Some(&saved_ledgers_dir(state)),
     );
+    ledger.note_taken_back(crate::visual_pages::taken_back_pages(&state.paths.root_dir));
     let (mut open, mut read) = if ledger.cached_settled_key.as_ref() == Some(&settled_key) {
         (
             ledger.cached_open.clone(),
@@ -3235,6 +3292,7 @@ impl Ledger {
             asking: saved.asking,
             answered: saved.answered,
             answers_at: saved.answers_at,
+            taken_back: Arc::default(),
             turns: saved.turns,
             notified: saved.notified.into_iter().collect(),
             entries: saved.entries,
@@ -3869,8 +3927,22 @@ fn refresh_with_session(
             })
             .cloned()
             .collect();
+        // One the coordinator's work has waited a day on comes back as a reminder too
+        // (coordinators/question_waits.rs).
+        let waited_on = if is_coordinator && !open.is_empty() {
+            crate::coordinators::questions_waited_a_day_on(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+            )
+        } else {
+            Default::default()
+        };
         for asker in &open {
-            if ended.contains(&asker.id) && !next_reminded.contains(&asker.id) {
+            let waited = asker
+                .tags
+                .iter()
+                .any(|tag| waited_on.contains(&tag.to_ascii_uppercase()));
+            if (waited || ended.contains(&asker.id)) && !next_reminded.contains(&asker.id) {
                 next_reminded.push(asker.id.clone());
             }
         }

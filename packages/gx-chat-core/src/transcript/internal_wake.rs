@@ -33,6 +33,7 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex active pipeline check: scheduled wait(s) are now due:",
         "Resume, finish, or reschedule each item.",
     ],
+    &["Ghostex active pipeline check: points are open that nobody has asked the user about. They are listed in the note with this message."],
     &[
         "Ghostex active trigger: ",
         " settled (",
@@ -78,6 +79,11 @@ const NOTICES: &[&[&str]] = &[
         "any held reports follow.",
     ],
     &["Ghostex: no new output from you for ", "or carry on."],
+    // What the user answered to an agent's own ask (server/src/cloud_boxes/runs/owner_answer.rs).
+    &["Ghostex: the user said yes to \"", ""],
+    &["Ghostex: the user said no to \"", ""],
+    &["Ghostex: the user raised the cloud box limit, so \"", ""],
+    &["Ghostex: the user allowed this project, so \"", ""],
     &[
         "Ghostex: your background job looks finished",
         "read its result and carry on.",
@@ -118,14 +124,8 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex sent this automatically after the usage limit reset. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
         CONTINUE_END,
     ],
-    &[
-        "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
-        CONTINUE_END,
-    ],
-    &[
-        "Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
-        CONTINUE_END,
-    ],
+    ERROR_RETRY,
+    ERROR_RETRY_BARE,
     &[
         "Ghostex restarted this chat for Ghostex AI ",
         ", on the same conversation. Check where you were and carry on.",
@@ -135,6 +135,7 @@ const NOTICES: &[&[&str]] = &[
         ". First read ",
         " (where the notes say `ghostex`): it is the one this Ghostex ships.",
     ],
+    &[GO_ON_IN_PROJECT, ""],
     // GBots: the memory notice (`server/src/gbots/memory/notify.rs`) and the day watch offer.
     &["Your memory or instructions changed. If your project CLAUDE.md contains the GBot playbook, reread it with Read. Otherwise run `ghostex gbots brief` before you go on."],
     &["Your memory or instructions changed; run `ghostex gbots brief` before you go on."],
@@ -155,6 +156,20 @@ const NOTICES: &[&[&str]] = &[
         " committed: your work and role routing now belong to ",
         "any late message or report will route to the successor. No action needed.",
     ],
+];
+
+/// What a chat that got its project goes on with there, one line that the rest of the user's request
+/// ends (`server/src/no_project/after_turn.rs`).
+pub const GO_ON_IN_PROJECT: &str = "Ghostex: this chat is in the project now, and its folder is your working folder. Go on with what the user asked for: ";
+
+const ERROR_RETRY: &[&str] = &[
+    "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
+    CONTINUE_END,
+];
+/// The same until 2026-11-14, when it was also sent after a usage limit.
+const ERROR_RETRY_BARE: &[&str] = &[
+    "Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
+    CONTINUE_END,
 ];
 
 const CONTINUE_END: &str = " Check the current state first and do not repeat completed actions. If the task is already complete, report that and stop.";
@@ -190,7 +205,7 @@ pub(crate) fn has_words(text: &str, words: &[&str]) -> bool {
 ///
 /// CDXC:Coordinators 2026-12-19 DECISION:
 /// User, of a "Ghostex active pipeline check" drawn as his own bubble: "Can we please not show this ghostex system message to the user? other coordinator system messages too please". The coordinator still gets them; its chat draws no row for one ([`is_system_prompt`]). What the user typed always shows, so a notice is matched whole: one with the user's words before or after it, or split by a blank line, is his message. A new plain notice to a coordinator must be added to [`NOTICES`].
-/// SEE-ALSO: the senders in `server/src/server/coordinator_runtime.rs`, `autopilot_runtime.rs`, `server/src/coordinators/{stall,idle_wait,standing_rules}.rs`, `server/src/memory_guard/words.rs`, `server/src/session_self_heal.rs` and `server/src/connected_computers/relay_watch.rs`.
+/// SEE-ALSO: the senders in `server/src/server/coordinator_runtime/`, `autopilot_runtime.rs`, `server/src/coordinators/{stall,idle_wait,standing_rules}.rs`, `server/src/memory_guard/words.rs`, `server/src/session_self_heal.rs` and `server/src/connected_computers/relay_watch.rs`.
 pub(crate) fn is_notice(text: &str) -> bool {
     let whole = |text: &str| NOTICES.iter().any(|words| has_words(text, words));
     let text = text.trim();
@@ -234,6 +249,16 @@ pub fn is_system_prompt(message: &ChatMessage) -> bool {
             .iter()
             .all(|block| matches!(block, ChatBlock::Text { .. }))
         && read(&crate::transcript::prose::prose_markdown(&message.blocks)) == Words::Hidden
+}
+
+/// Whether `message` is the one gxserver types to try again after a failed call
+/// (`api_error_tries.rs`).
+pub(crate) fn is_error_retry(message: &ChatMessage) -> bool {
+    is_system_prompt(message) && {
+        let text = without_added_notes(&crate::transcript::prose::prose_markdown(&message.blocks));
+        let text = text.trim();
+        has_words(text, ERROR_RETRY) || has_words(text, ERROR_RETRY_BARE)
+    }
 }
 
 /// Whether `message` is the instructions a role's first message opens with (a coordinator's, a

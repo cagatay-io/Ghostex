@@ -36,6 +36,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::keys::ProjectKey;
+use crate::sidebar_menu::ASK_FOR_PROJECT_ACTION;
 use crate::sidebar_view::{SidebarView, LOCAL_MACHINE_ID};
 
 use super::plan::{ActionEffect, SidebarActionPlan};
@@ -105,8 +106,11 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
             "initialSidebarTagsAction": "createTag",
         }),
         "accounts" => json!({ "type": "open", "modal": "settings", "initialTab": "accounts" }),
-        "addProject" => {
+        "addProject" | ASK_FOR_PROJECT_ACTION => {
             let mut open = json!({ "type": "open", "modal": "addProject" });
+            if action == ASK_FOR_PROJECT_ACTION {
+                open["askAgent"] = Value::Bool(true);
+            }
             if machine_id != LOCAL_MACHINE_ID {
                 open["machineId"] = Value::String(machine_id.to_string());
             }
@@ -125,6 +129,8 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
         "importSessions" => quick_access_sessions(None, "external"),
         // The More menu's Import Chats... (CDXC:ChatImport, apps/desktop/src/app/window/import_chats/).
         "importChats" => json!({ "type": "open", "modal": "importChats" }),
+        // The rail's Search button: the one search, on everything.
+        "search" => json!({ "type": "open", "modal": "quickAccess", "initialQuery": "" }),
         // `openQuickAccess('commands')` falls through the helper's ifs to its last line.
         "commands" => json!({ "type": "open", "modal": "commandPalette", "initialQuery": "" }),
         "powerSettings" => json!({

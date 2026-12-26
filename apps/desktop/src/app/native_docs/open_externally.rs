@@ -14,7 +14,14 @@ use super::entry::is_review_path;
 use super::state::DocsFileKind;
 use crate::GhostexGpuiApp;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
 thread_local! {
@@ -122,8 +129,7 @@ impl GhostexGpuiApp {
         Option<GpuiRemoteGxserverRequestTarget>,
     )> {
         let reference = gpui_remote_project_reference_from_project_id(
-            self.latest_sidebar_project_snapshot
-                .as_ref()?
+            self.view_project_snapshot()?
                 .active_project_id
                 .as_ref()?
                 .0

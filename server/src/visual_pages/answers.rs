@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
+use crate::server::after_approval::{note_answer, AfterApproval, Subject};
 use crate::server::{AppState, RoutedResponse};
 
 use super::{
@@ -13,6 +14,7 @@ use super::{
     questions::{page_questions, stored_page_questions},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{page_exists, store_composed_answers, store_outside_answers, StoreAnswersError},
+    take_back::Again,
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
@@ -118,10 +120,10 @@ async fn submit_inner(
             return reply(status, result);
         }
     }
-    let (answers, body_meta) = match body {
+    let (answers, body_meta, taken) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
-            let meta = body.remove("meta");
-            (body.remove("answers").unwrap_or(Value::Null), meta)
+            let (meta, taken) = (body.remove("meta"), body.remove("taken"));
+            (body.remove("answers").unwrap_or(Value::Null), meta, taken)
         }
         _ => {
             return reply(
@@ -144,17 +146,26 @@ async fn submit_inner(
         let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
         tokio::task::spawn_blocking(move || {
             let questions = stored_page_questions(&state_dir, &id).unwrap_or_default();
-            let seen_only = questions.is_empty() && is_seen_only_answers(&answers);
-            (questions, seen_only)
+            // A page whose answer was taken back always tells its agent what changed.
+            let taken_back = super::take_back::is_taken_back(&state_dir, &id);
+            let seen_only = questions.is_empty() && !taken_back && is_seen_only_answers(&answers);
+            (questions, seen_only, taken_back)
         })
         .await
     };
-    let Ok((questions, seen_only)) = prepared else {
+    let Ok((questions, seen_only, taken_back)) = prepared else {
         return reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "The answers could not be saved."}),
         );
     };
+    // The user is changing this answer: no agent answers in between.
+    if taken_back && origin.is_autopilot() {
+        return reply(
+            StatusCode::CONFLICT,
+            json!({"ok": false, "error": "The user took their answer back to change it."}),
+        );
+    }
     let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
@@ -164,13 +175,23 @@ async fn submit_inner(
             .is_autopilot()
             .then(|| origin.autopilot_label().to_string());
         tokio::task::spawn_blocking(move || {
-            store_composed_answers(&state_dir, &id, |record| {
+            let mut unchanged = false;
+            let stored = store_composed_answers(&state_dir, &id, |record| {
                 if seen_only {
                     return Some((answers, None));
                 }
+                let change = match super::take_back::send_again(record, &answers, &questions) {
+                    Again::First => None,
+                    Again::Unchanged => {
+                        unchanged = true;
+                        return Some((record["answers"].clone(), None));
+                    }
+                    Again::Changed(change) => Some(change),
+                };
                 let title = record["title"].as_str().unwrap_or("Live page").to_string();
+                let taken = super::taken::Taken::read(taken.as_ref(), record);
                 let rest = super::cards::take_rest(record, &id, &answers, &questions);
-                if rest.is_empty() {
+                if rest.is_empty() && change.is_none() {
                     return Some((rest.keep, None));
                 }
                 let keys: Vec<(String, String)> = questions
@@ -185,14 +206,25 @@ async fn submit_inner(
                         &id, &title, &rest.send, &keys,
                     ),
                 };
-                let message = rest.finish(message);
+                let mut message = rest.finish(taken.mark(message, &rest.send, &keys));
+                if let Some(change) = change {
+                    message = change.finish(message);
+                    change.keep_cards(record);
+                }
                 if too_long_for_agent(&message) {
                     return None;
                 }
-                Some((rest.keep, Some(Delivery::new(message, true))))
-            })
+                let mut job = Delivery::new(message, true);
+                job.request = super::take_back::request_of(record);
+                Some((rest.keep, Some(job)))
+            });
+            (stored, unchanged)
         })
         .await
+    };
+    let (stored, unchanged) = match stored {
+        Ok((stored, unchanged)) => (Ok(stored), unchanged),
+        Err(error) => (Err(error), false),
     };
     let record = match stored {
         Ok(Ok(Some(record))) => record,
@@ -232,6 +264,18 @@ async fn submit_inner(
         }
     };
     let answered_at = record["answeredAt"].clone();
+    // Sent again as it was: nobody is told, and the reader hears that.
+    if unchanged {
+        let _ = tokio::task::spawn_blocking(move || {
+            super::take_back::settled_again(&state, &id, &record);
+        })
+        .await;
+        return reply(
+            StatusCode::OK,
+            json!({"ok": true, "answeredAt": answered_at, "unchanged": true, "queued": false,
+                   "delivered": true, "deliveryPending": false}),
+        );
+    }
     note_answered(&record, &id, seen_only);
     {
         let mut details = serde_json::Map::new();
@@ -283,9 +327,11 @@ async fn submit_inner(
                    "delivered": true, "deliveryPending": false}),
         );
     }
-    let is_owner_live_answer = !origin.is_autopilot();
-    let after_approval_triggered =
-        is_owner_live_answer && start_after_approval(&state, &record, &id).await;
+    let after_approval = if origin.is_autopilot() {
+        AfterApproval::None
+    } else {
+        note_after_approval(&state, &record, &id).await
+    };
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
@@ -299,9 +345,7 @@ async fn submit_inner(
     // "delivered" is an acceptance acknowledgement for those clients.
     let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
            "delivered": true, "deliveryPending": true});
-    if after_approval_triggered {
-        response["afterApprovalTriggered"] = json!(true);
-    }
+    after_approval.note_in(&mut response);
     reply(StatusCode::OK, response)
 }
 
@@ -327,9 +371,13 @@ pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
     }
 }
 
-/// Runs what waits for the user's approval on this page, now that they answered it themselves.
-/// Returns whether anything did.
-pub(super) async fn start_after_approval(state: &Arc<AppState>, record: &Value, id: &str) -> bool {
+/// Starts what waits for the user's approval on this page when all they sent is a clear yes, and
+/// keeps it waiting where they can see it when they held something back.
+pub(super) async fn note_after_approval(
+    state: &Arc<AppState>,
+    record: &Value,
+    id: &str,
+) -> AfterApproval {
     let (state, record, id) = (state.clone(), record.clone(), id.to_string());
     tokio::task::spawn_blocking(move || {
         let reference = record["replyToSessionRef"]
@@ -338,23 +386,36 @@ pub(super) async fn start_after_approval(state: &Arc<AppState>, record: &Value, 
             .or_else(|| record["sessionRef"].as_str())
             .unwrap_or_default();
         if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
-            return false;
+            return AfterApproval::None;
         }
         let (Some(project), Some(session)) =
             crate::agent_hooks::probing::parse_global_session_ref(reference)
         else {
-            return false;
+            return AfterApproval::None;
         };
         let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-            return false;
+            return AfterApproval::None;
         };
-        let title = record["title"].as_str().unwrap_or("Live page");
-        crate::server::notify_after_approval_for_session(
-            &state, &db, &project, &session, &id, title,
-        )
+        let questions = stored_page_questions(&state.paths.root_dir, &id).unwrap_or_default();
+        let again = super::take_back::request_of(&record);
+        let subject = Subject {
+            reference: &id,
+            title: record["title"].as_str().unwrap_or("Live page"),
+            again: &again,
+        };
+        // What an earlier yes started is running: the agent hears of the change itself.
+        if super::take_back::replaced_answers(&record).is_some_and(|before| {
+            crate::coordinators::approval_on_page(before, &questions)
+                == crate::coordinators::Approval::Yes
+        }) {
+            return AfterApproval::None;
+        }
+        // The record holds every answer, those of cards sent on their own too (cards.rs).
+        let approval = crate::coordinators::approval_on_page(&record["answers"], &questions);
+        note_answer(&state, &db, &project, &session, subject, approval)
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(AfterApproval::None)
 }
 
 /// Settles what waited on the answered page and brings its chat's open questions up to date, in
@@ -825,14 +886,18 @@ pub(crate) async fn submit_outside_answers(
     let key = delivery_id.clone();
     let outside_keys = crate::answer_sender_log::answer_keys_from_value(&answers);
     let stored = tokio::task::spawn_blocking(move || {
-        store_outside_answers(
+        let stored = store_outside_answers(
             &state_dir,
             &id_owned,
             &name_owned,
             &answers,
             &key,
             &Delivery::new(message, false),
-        )
+        );
+        if stored.is_ok() {
+            super::outside_carry::forward_late(&state_dir, &id_owned);
+        }
+        stored
     })
     .await
     .map_err(|_| {

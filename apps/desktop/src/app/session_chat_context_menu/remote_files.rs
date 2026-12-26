@@ -1,4 +1,28 @@
-use super::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::source_code_server::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::helpers::remote::windows_code::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::data_url_image::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 impl GhostexGpuiApp {
@@ -51,6 +75,20 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            let project = gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
+            return self.in_project_of_strip(project, cx, |this, cx| {
+                this.open_remote_session_chat_file_for_key(
+                    key,
+                    path,
+                    line,
+                    column,
+                    requested_view,
+                    window,
+                    cx,
+                );
+            });
+        }
         if path.is_empty()
             || path.contains('\0')
             || path.chars().count() > GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS

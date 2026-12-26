@@ -124,6 +124,8 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "../app/window/easy_fallback.rs"]
+mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
 #[path = "native_modal_demo/gbot_settings.rs"]
@@ -148,6 +150,10 @@ mod hex_setup_modal;
 mod hey_ghostex_setup_demo;
 #[path = "../app/window/hey_ghostex_setup_modal.rs"]
 mod hey_ghostex_setup_modal;
+/// The project icons of Settings > Projects; project_tile.rs reads `super::images`.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/images.rs"]
+mod images;
 #[path = "native_modal_demo/missing_project_folder.rs"]
 mod missing_project_folder_demo;
 #[path = "../app/window/missing_project_folder_modal.rs"]
@@ -194,6 +200,9 @@ mod permission_guide_demo;
 mod permission_guide_tag;
 #[path = "../app/window/popup_dismissal.rs"]
 mod popup_dismissal;
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/project_tile.rs"]
+mod project_tile;
 #[path = "native_modal_demo/remote_gxserver_install.rs"]
 mod remote_gxserver_install_demo;
 #[path = "../app/window/remote_gxserver_install_modal.rs"]

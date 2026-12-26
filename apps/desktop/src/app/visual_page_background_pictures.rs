@@ -19,8 +19,12 @@ use std::{
 
 use futures::FutureExt as _;
 
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::helpers::web_runtime::{WebRuntimeState, web_runtime_state};
-use crate::app::helpers::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::app::visual_page_thumbnails::{
     CAPTURE_VIEWPORT, CAPTURING, capture_and_store_themed_pictures, read_picture_state,
@@ -28,7 +32,8 @@ use crate::app::visual_page_thumbnails::{
 };
 use crate::app::window::native_modal_kit::hsla;
 use crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID;
-use crate::*;
+use crate::cef;
+use crate::prelude::*;
 
 /// How long a page gets to load before it is given up on.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -458,8 +463,15 @@ async fn load_and_picture(
     let created = window.update(cx, |_, window, cx| {
         let parent = cef_parent_native_view(window).map_err(|error| error.to_string())?;
         // This hidden surface never gets a GPUI paint to resize its initial 1x1 frame.
+        // X11 shows a new child window until it is hidden, a white sheet over the app for a moment:
+        // there it is made just outside the window.
+        let left = if cfg!(target_os = "linux") {
+            -(viewport.0 + 40.0)
+        } else {
+            0.0
+        };
         let frame = gpui::Bounds::new(
-            gpui::point(px(0.0), px(0.0)),
+            gpui::point(px(left), px(0.0)),
             gpui::size(px(viewport.0), px(viewport.1)),
         );
         // Made without bringing the main window forward, which would hide the Live page window

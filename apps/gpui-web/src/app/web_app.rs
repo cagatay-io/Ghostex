@@ -30,14 +30,27 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) sidebar_width: f32,
+    /// The page's draggable dividers (`web_host/resize.rs`).
+    pub(crate) web_resize: crate::app::web_host::resize::WebResize,
+    /// The header's arrows and reveal button (`web_host/page_history.rs`).
+    pub(crate) page_history: crate::app::web_host::page_history::WebPageHistory,
+    pub(crate) navigation_history_state: crate::app::web_host::GpuiNavigationHistoryState,
+    pub(crate) sidebar_gxserver_presentation_focus_state:
+        crate::app::web_host::page_history::WebPresentationFocus,
+    /// The header's ⋯ menu (`web_host/header_menu.rs`).
+    pub(crate) header_menu: crate::app::web_host::header_menu::WebHeaderMenu,
+    /// The user's own choice; what the page draws is `sidebar_layout_collapsed`.
     pub(crate) sidebar_collapsed: bool,
+    /// The docked sidebar is left out because the window is too narrow (`sync_web_narrow_window`
+    /// in app/floating_reveal/). Worked out each frame; `sidebar_collapsed` is untouched.
+    pub(crate) sidebar_hidden_for_narrow_window: bool,
     /// The header's Session details button: each chat's choice for this page (the page has no
     /// settings file, so it starts closed), where it was painted (the floating card opens under
     /// it), and when a click on the chat last closed that card.
     pub(crate) session_details_choices:
         crate::app::native_chat::session_details::SessionDetailsChoices,
     pub(crate) session_details_button_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
-    /// Where the header's Work button was painted, which the Work panel's floating card opens under.
+    /// Where the header's ⋯, which has Work in it, was painted, which the Work panel's floating card opens under.
     pub(crate) work_button_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
@@ -85,16 +98,21 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) settings_window: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
     /// The Git menu the header's Git button opens, as the desktop's titlebar holds it (`gx_store/git/hud.rs` writes it).
     pub(crate) titlebar_git_menu_state: Option<crate::app::model::GpuiTitlebarGitMenuState>,
-    /// The Changes view (the desktop's `app/native_changes/`), drawn beside the chat while
-    /// `changes_open` (`web_host/changes.rs`).
+    /// The Changes view (the desktop's `app/native_changes/`), a view of the side panel
+    /// (`web_host/changes.rs`).
     pub(crate) native_changes: Option<Entity<crate::app::native_changes::ChangesView>>,
     pub(crate) native_changes_preset: Option<crate::app::native_changes::ChangesPreset>,
-    pub(crate) changes_open: bool,
-    /// The Beads view (the desktop's `app/native_beads/`), drawn beside the chat while
-    /// `beads_open` (`web_host/beads.rs`).
+    /// The Beads view (the desktop's `app/native_beads/`), a view of the side panel
+    /// (`web_host/beads.rs`).
     pub(crate) native_beads: Option<Entity<crate::app::native_beads::BeadsView>>,
-    pub(crate) beads_open: bool,
-    pub(crate) beads_width: f32,
+    /// Each project's side panel: its open views and the one on screen (`web_host/side_panel.rs`).
+    pub(crate) side_panels: crate::app::web_host::side_panel::WebSidePanels,
+    /// Whether the side panel's picker has the keyboard, under the desktop's name so its picker file compiles unchanged.
+    pub(crate) shell_focus: crate::app::model::ShellFocusTarget,
+    pub(crate) view_picker_focus_pending: bool,
+    pub(crate) view_picker_scroll: gpui::ScrollHandle,
+    /// Extensions are installed on the computer's disk, so the page offers none of their views.
+    pub(crate) extensions_snapshot: crate::app::model::WebExtensionsSnapshot,
     /// The Inbox (the desktop's `app/native_inbox/`), drawn in the work area while `inbox_open`
     /// (`web_host/inbox.rs`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
@@ -111,9 +129,10 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
     /// Whether the Beads panel shows the Board now, so its poll runs only while it is seen.
     pub(crate) native_kanban_shown: bool,
-    /// The side chat drawn beside the chat (`web_host/side_chat.rs`), opened by `openSideChat`.
+    /// The side chat in the side panel's tab strip (`web_host/side_chat.rs`), opened by
+    /// `openSideChat`, and whether its tab is the one showing.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
-    pub(crate) changes_width: f32,
+    pub(crate) side_chat_front: bool,
     /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
     /// The agents a worktree or New Thread dialog offers (the HUD's `agents`).
@@ -155,8 +174,14 @@ impl GhostexGpuiApp {
             native_sidebar: NativeSidebarState::default(),
             swipe_keys: Default::default(),
             gx_store: Default::default(),
-            sidebar_width: 300.0,
+            sidebar_width: crate::app::web_host::resize::saved_sidebar_width(),
+            web_resize: crate::app::web_host::resize::WebResize::saved(),
+            page_history: Default::default(),
+            navigation_history_state: Default::default(),
+            sidebar_gxserver_presentation_focus_state: Default::default(),
+            header_menu: Default::default(),
             sidebar_collapsed: false,
+            sidebar_hidden_for_narrow_window: false,
             session_details_choices: Default::default(),
             session_details_button_bounds: Rc::default(),
             work_button_bounds: Rc::default(),
@@ -176,10 +201,12 @@ impl GhostexGpuiApp {
             native_chats: HashMap::new(),
             native_changes: None,
             native_changes_preset: None,
-            changes_open: false,
             native_beads: None,
-            beads_open: false,
-            beads_width: 980.0,
+            side_panels: Default::default(),
+            shell_focus: Default::default(),
+            view_picker_focus_pending: false,
+            view_picker_scroll: Default::default(),
+            extensions_snapshot: Default::default(),
             inbox_takeover: None,
             inbox_open: false,
             storage_takeover: None,
@@ -189,7 +216,7 @@ impl GhostexGpuiApp {
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,
-            changes_width: 620.0,
+            side_chat_front: false,
             chat_presentations: HashMap::new(),
             terminals: HashMap::new(),
             show_terminal: false,
@@ -254,15 +281,20 @@ impl GhostexGpuiApp {
         div().into_any_element()
     }
 
-    /// The desktop also leaves the sidebar out while the window is too narrow beside an open view
-    /// (app/sidebar_dispatch/sidebar_divider.rs); the page has no view panel, so only the toggle counts.
+    /// Whether the docked sidebar is out of the layout: hidden by the user, or left out of a
+    /// narrow window, as on the desktop (app/sidebar_dispatch/sidebar_divider.rs).
     pub(crate) fn sidebar_layout_collapsed(&self) -> bool {
-        self.sidebar_collapsed
+        self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window
     }
 
     /// Toggle sidebar at the rail's top (app/sidebar_rail/render.rs): the page has no Claude to
-    /// leave, so it only shows or hides the sidebar, as the page header's own toggle does.
+    /// leave, so it only shows or hides the sidebar. In a narrow window it opens the sidebar over
+    /// the chat, or puts it away, and leaves the user's choice alone.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_hidden_for_narrow_window {
+            self.web_toggle_narrow_sidebar(cx);
+            return;
+        }
         self.sidebar_collapsed = !self.sidebar_collapsed;
         cx.notify();
     }
@@ -285,18 +317,27 @@ impl GhostexGpuiApp {
     ) {
     }
 
-    /// Routes focused-chat hotkeys (Focus Session Inbox, Focus Chat Box) to the open chat pane.
+    /// Runs a hotkey that acts on a chat on the one the page shows (the desktop's
+    /// `focused_chat_hotkeys.rs`). False while it shows a terminal, whose keys these then stay.
     pub(crate) fn run_focused_chat_hotkey(
         &mut self,
         action_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(open) = self.web_visible_session() else {
+        let Some(view) = self.web_focused_chat() else {
             return false;
         };
-        let Some((_, view)) = self.native_chats.get(open).cloned() else {
-            return false;
+        if let Some(step) = crate::app::hotkeys::gpui_question_step_for_action(action_id) {
+            return view.update(cx, |view, cx| {
+                view.question_step_from_hotkey(step, window, cx)
+            });
+        }
+        let invoke = |action: &str, cx: &mut Context<Self>| {
+            view.update(cx, |view, cx| {
+                view.invoke(serde_json::json!({ "type": action }), cx)
+            });
+            true
         };
         match action_id {
             "focusChatComposer" => {
@@ -311,6 +352,42 @@ impl GhostexGpuiApp {
                 view.update(cx, |view, cx| view.step_prompt_from_hotkey(true, cx))
             }
             "nextChatPrompt" => view.update(cx, |view, cx| view.step_prompt_from_hotkey(false, cx)),
+            "copyLastChatCodeBlock" => {
+                view.update(cx, |view, cx| view.copy_last_reply_from_hotkey(true, cx))
+            }
+            "copyLastChatReply" => {
+                view.update(cx, |view, cx| view.copy_last_reply_from_hotkey(false, cx))
+            }
+            "toggleChatSummaryMode" => invoke("toggleSummary", cx),
+            "toggleChatFilesLinks" => invoke("filesLinks", cx),
+            "readAloudLastReply" => invoke("readAloudLastReply", cx),
+            "toggleChatComposerMaximized" => {
+                view.update(cx, |view, cx| view.toggle_maximized(window, cx));
+                true
+            }
+            "stashPrompt" => view.update(cx, |view, cx| view.stash_prompt_from_hotkey(cx)),
+            "stashedPrompts" => {
+                let Some(open) = self.web_visible_session().cloned() else {
+                    return false;
+                };
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({
+                        "type": "open",
+                        "modal": "stashedPrompts",
+                        "projectId": open.project_id,
+                        "sessionId": open.to_sidebar_session_id(),
+                    }),
+                    cx,
+                );
+                true
+            }
+            "attachFileOrFolder" => view.update(cx, |view, cx| view.attach_from_hotkey(window, cx)),
+            "toggleAgentActions" => {
+                view.update(cx, |view, cx| {
+                    view.toggle_more_actions_from_hotkey(window, cx)
+                });
+                true
+            }
             _ => false,
         }
     }
@@ -330,13 +407,23 @@ impl GhostexGpuiApp {
             .map_or(0, |(_, view)| view.read(cx).waiting_inbox_count())
     }
 
-    /// The desktop's model picker hotkey; the chat's own model pill opens the picker here.
+    /// Opens the model picker of the chat on screen (the desktop's `session_chat_model_picker.rs`).
     pub(crate) fn request_focused_session_model_picker(
         &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> bool {
-        false
+        let Some(chat) = self.web_focused_chat() else {
+            return false;
+        };
+        let handle = gpui::Window::window_handle(window);
+        // Deferred: the window is the one handling this key.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                chat.update(cx, |chat, cx| chat.toggle_model_menu(None, window, cx));
+            });
+        });
+        true
     }
 
     pub(crate) fn react_to_native_sidebar_session_click(

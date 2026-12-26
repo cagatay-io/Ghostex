@@ -93,7 +93,7 @@ fn sent_card_menu_letters(rows: &[CardMenuRow]) -> Vec<Option<MenuLetter>> {
 /// The gray chat bubble beside a card's own words.
 const MESSAGE_GLYPH: &str = "titlebar/message-circle.svg";
 
-/// The mark beside an answered page or form: the one the Inbox shows for that kind (work_cards.rs
+/// The mark beside an answered page or form: the one the Inbox shows for that kind (work_cards/
 /// `row_mark`), a Live page's plain page or a question form's tick list, in the answered green.
 fn answered_glyph(kind: &str) -> &'static str {
     match kind {
@@ -248,7 +248,7 @@ impl NativeChatView {
         let Some(height) = self.sent_history_menu_height() else {
             return;
         };
-        let (trigger, side) = self.pills_strip.menu_anchor(pill);
+        let (trigger, side) = self.pill_menu_anchor(pill);
         self.menu_side = Some(side);
         self.show_chat_menu(
             vec![json!({"pillMenu": {"id": SENT_MENU, "height": height}})],

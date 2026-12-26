@@ -65,7 +65,7 @@ impl NativeChatView {
             )
         } else {
             (
-                "titlebar/coordinator-crown-points.svg",
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
                 "Coordinator v2 is out!",
                 "See what's new in Coordinator v2 and migrate this coordinator.".to_string(),
                 tone,
@@ -115,7 +115,14 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(ink.opacity(0.9)),
                 )
-                .child(label)
+                .children(self.band_label(
+                    super::pills_strip::SQUEEZE_CHIPS,
+                    label,
+                    FontWeight::MEDIUM,
+                    12.5,
+                    p,
+                    cx,
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if queued {

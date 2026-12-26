@@ -53,6 +53,9 @@ pub(crate) enum AlertKind {
     /// on this computer (server/src/accounts/usage_warning.rs): the phone's Error switch, as
     /// `failed`, so phones of every version show it.
     UsageLow,
+    /// A Claude sign-in or cloud box token ends within a week (server/src/accounts/sign_in_ends.rs):
+    /// the phone's Error switch, as `failed`, so phones of every version show it.
+    SignInEnds,
     /// The computer's home disk is under 20 GB free (server/src/storage_extension/notices.rs): the
     /// phone's Error switch, as `failed`, so phones of every version show it; its tap carries
     /// `ghostex://storage`, a link phones ignore, so it opens no session.
@@ -78,6 +81,7 @@ impl AlertKind {
             | Self::Blocked
             | Self::OutOfMemory
             | Self::UsageLow
+            | Self::SignInEnds
             | Self::LowDisk => "failed",
             Self::ComputerLoad => "failed",
             Self::Security | Self::ApprovalWaiting => "security",
@@ -117,6 +121,7 @@ impl AlertKind {
             Self::ThreadReport => "Reported to its coordinator",
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
+            Self::SignInEnds => "Renew it before then, or chats using it stop.",
             Self::LowDisk => "Under 20 GB free. Storage on your computer shows what fills it.",
             Self::ComputerLoad => "Tap to have an agent free up room",
         }
@@ -138,6 +143,7 @@ impl AlertKind {
             | Self::Blocked
             | Self::OutOfMemory
             | Self::UsageLow
+            | Self::SignInEnds
             | Self::LowDisk => kinds.error,
             Self::ComputerLoad => kinds.error,
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
@@ -172,6 +178,7 @@ impl AlertKind {
             | Self::Blocked
             | Self::OutOfMemory
             | Self::UsageLow
+            | Self::SignInEnds
             | Self::LowDisk => alerts.errors,
             Self::ComputerLoad => alerts.errors,
             Self::ThreadReport => alerts.thread_reports,
@@ -208,6 +215,9 @@ pub(crate) struct AlertEvent {
     /// coordinator, where the card is relayed (`openSessionId`; an older phone ignores it and
     /// opens the thread).
     pub(crate) open_session_id: Option<String>,
+    /// The line of the Inbox a tap opens (its id in `/api/readInbox`). An older phone ignores it
+    /// and opens the session.
+    pub(crate) inbox_item: Option<String>,
     /// Optional deep-link URL carried in `data.url` (e.g. `ghostex://accounts` for pool-level
     /// alerts that have no single session behind them; v11.2.1+ phones pass `data.url` to
     /// `handleDeepLink` instead of trying to open `sessionId` as a session).
@@ -333,6 +343,9 @@ pub(crate) fn alert_message(
         });
         if let Some(open) = event.open_session_id.as_deref().filter(|id| !id.is_empty()) {
             data["openSessionId"] = json!(open);
+        }
+        if let Some(item) = &event.inbox_item {
+            data["inboxItem"] = json!(item);
         }
         if let Some(url) = event.url.as_deref().filter(|value| !value.is_empty()) {
             data["url"] = json!(url);

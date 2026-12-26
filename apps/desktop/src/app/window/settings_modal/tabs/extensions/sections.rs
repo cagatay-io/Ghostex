@@ -24,6 +24,7 @@ use super::data::{
     official_switch_value, official_view_scope_key, scope_projects_and_spaces, titlebar_view_order,
     view_order_items, view_scope, view_scope_description,
 };
+use super::gx_air_card::gx_air_choices;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -34,6 +35,9 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 const GHOSTEX_EXTENSIONS_REPO_URL: &str = "https://github.com/maddada/ghostex-extensions";
+
+/// The Settings window's width under which Reinstall is only its icon, so the card's name has room.
+const REINSTALL_LABEL_FROM: f32 = 640.0;
 
 /// `SettingsSection plain` with `descriptionClassName='pb-2'`: the heading (and header actions)
 /// over content laid straight on the page. An empty `title` keeps only the description and actions:
@@ -402,7 +406,7 @@ impl ExtensionsTab {
         // `OFFICIAL_EXTENSION_RUNTIME_IDS`: the Code editor's component can be reinstalled.
         if extension.id == "code" {
             let status = runtime.clone().unwrap_or(Value::Null);
-            actions.push(self.reinstall_button(p, "code", &title, &status, cx));
+            actions.push(self.reinstall_button(p, "code", &title, &status, window, cx));
         }
         if scoped {
             let key = scope_key.clone();
@@ -474,7 +478,10 @@ impl ExtensionsTab {
         let wide = if scoped {
             self.render_scope_editor_for(p, &scope_key, window, cx)
         } else {
-            None
+            let gx_air = ghostex_settings_catalog::built_in_extensions::GX_AIR;
+            (enabled && extension.id == gx_air)
+                .then(|| gx_air_choices(self, p, values, window, cx))
+                .flatten()
         };
         GridCell { card, wide }
     }
@@ -486,6 +493,7 @@ impl ExtensionsTab {
         plugin_id: &'static str,
         title: &str,
         runtime: &Value,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let status = runtime["status"].as_str();
@@ -502,6 +510,21 @@ impl ExtensionsTab {
         } else {
             "This build does not provide a reinstallable remote component.".into()
         };
+        if f32::from(window.viewport_size().width) < REINSTALL_LABEL_FROM {
+            return settings_square_button(
+                p,
+                SharedString::from(format!("official-{plugin_id}-reinstall")),
+                "modals/settings/refresh.svg",
+                None,
+                SizedButtonVariant::Outline,
+                24.0,
+                Some(label.into()),
+                busy || !available,
+                Some(reason),
+                move |page: &mut Self, _window, cx| page.reinstall_plugin(plugin_id, cx),
+                cx,
+            );
+        }
         settings_sized_button(
             p,
             SharedString::from(format!("official-{plugin_id}-reinstall")),

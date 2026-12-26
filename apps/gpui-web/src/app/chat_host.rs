@@ -22,7 +22,7 @@ impl GhostexGpuiApp {
     ) {
         match message["type"].as_str() {
             Some("toast") => {
-                // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its
+                // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its
                 // Undo runs in this session's chat view.
                 if message.get("chatUndo").is_some_and(Value::is_object) {
                     if let Some((_, chat)) = self.native_chats.get(session).cloned() {
@@ -205,6 +205,14 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // A link to a project (gx_store/chat_follow.rs).
+            Some("openProject") => {
+                let id = |key: &str| {
+                    let id = message[key].as_str().or(message["params"][key].as_str());
+                    id.unwrap_or_default()
+                };
+                self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
+            }
             // A side chat opens in the panel beside the chat (`web_host/side_chat.rs`), the
             // desktop's side panel tab; a deleted one's panel closes.
             Some(action @ ("openSideChat" | "sideChatDeleted")) => {
@@ -293,7 +301,8 @@ impl GhostexGpuiApp {
                         command,
                         action == "runInTerminal",
                         cx,
-                    );
+                    )
+                    .detach();
                 }
             }
             // A fork picker branch: that branch's chat, woken first when it is stopped, as the
@@ -995,6 +1004,7 @@ impl GhostexGpuiApp {
                 Some(crate::app::native_changes::ChangesPreset {
                     scope: crate::app::native_changes::ChangesScope::AgainstMain,
                     action: None,
+                    project_key: None,
                     reveal: message["paths"]
                         .as_array()
                         .and_then(|paths| paths.first())
@@ -1124,7 +1134,7 @@ impl GhostexGpuiApp {
     /// Close After Done, Fork, Full Reload, Export, Switch Account): the commands the sidebar row's menu sends for the same session, through
     /// the same store handlers, as the desktop's terminal bar does
     /// (`gx_store/terminal_lifecycle/runtime_actions.rs`).
-    fn web_chat_session_control(
+    pub(super) fn web_chat_session_control(
         &mut self,
         session: &SessionKey,
         message: &Value,
@@ -1199,12 +1209,13 @@ impl GhostexGpuiApp {
             }
             // The where pill's project and computer lists (gx_store/chat_move.rs).
             Some("moveChat") => {
-                let from = session.clone();
+                // Held until the answer: a chat that moved has closed its view by then.
+                let held = self.native_chats.get(session).cloned();
                 self.gx_store_move_chat(
                     session.clone(),
                     message,
-                    move |app, answer, cx| {
-                        if let Some((_, chat)) = app.native_chats.get(&from).cloned() {
+                    move |_, answer, cx| {
+                        if let Some((_, chat)) = held {
                             chat.update(cx, |chat, cx| chat.invoke(answer, cx));
                         }
                     },

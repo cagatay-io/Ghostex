@@ -1,6 +1,8 @@
 use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, point, px, size, svg};
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::hotkeys::*;
+use crate::app::window::titlebar_panels::*;
 
 pub(crate) fn titlebar_svg_icon(
     path: &'static str,
@@ -17,6 +19,17 @@ pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::Shar
     match gpui_configured_hotkey_label(action_id) {
         Some(shortcut) if !shortcut.is_empty() => format!("{label} ({shortcut})").into(),
         _ => label.to_string().into(),
+    }
+}
+
+/// The same for a menu row, which draws its label as text: keys with room of their own stand after it on their
+/// own, without the brackets a tooltip takes away.
+pub(crate) fn menu_label_with_hotkey(label: &str, action_id: &str) -> gpui::SharedString {
+    match gpui_configured_hotkey_label(action_id) {
+        Some(keys) if crate::hotkey_label::is_spaced_label(&keys) => {
+            format!("{}   {keys}", ghostex_i18n::tr(label)).into()
+        }
+        _ => titlebar_tooltip_label(label, action_id),
     }
 }
 

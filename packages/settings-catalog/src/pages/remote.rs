@@ -46,8 +46,8 @@ pub(crate) fn your_computers() -> Section {
         "yourComputers",
         "Your computers",
         vec![
-            row("computerMesh", "Your mesh", "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale."),
-            row("computerMeshAgentAccess", "Agent access", "While it is on for two computers in your mesh, their agents can read, message and start chats on each other."),
+            row("computerMesh", "Your main computer", "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale."),
+            row("computerMeshAgentAccess", "Agent access", "While it is on for two of your computers, their agents can read, message and start chats on each other."),
         ],
     )
 }
@@ -147,7 +147,7 @@ pub(crate) fn remote_advanced() -> Section {
         "remoteAdvanced",
         crate::power_user_flags::SECTION_TITLE,
         vec![
-            row("easyConnectRelay", "Relay", "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run."),
+            row("easyConnectRelay", "Relay", "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run."),
             row(
                 "servedPorts",
                 "Easy Connect served ports",

@@ -557,7 +557,7 @@ impl CoordinatorsTab {
                 p,
                 row_id("coordinatorAwayAfter", "coordinatorAwayAfter-remote"),
                 RowSpec::new("I'm away after")
-                    .description("Without mouse or keyboard input. A locked or sleeping screen counts at once.")
+                    .description("Without mouse or keyboard input. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.")
                     .dependent(),
                 None,
                 &options,
@@ -705,7 +705,7 @@ impl CoordinatorsTab {
                 p,
                 "closeFinishedWorkers",
                 RowSpec::new("Close finished workers")
-                    .description("A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
+                    .description("A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
                     .keyed(&values, "closeFinishedWorkers"),
                 values.bool("closeFinishedWorkers"),
                 cx,
@@ -763,7 +763,7 @@ impl CoordinatorsTab {
                 p,
                 "coordinatorBoardView",
                 RowSpec::new("Coordinator board opens as")
-                    .description("What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
+                    .description("What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
                     .keyed(&values, "coordinatorBoardView"),
                 Some(reset_key::<Self>("coordinatorBoardView")),
                 &options,
@@ -882,9 +882,17 @@ impl Render for CoordinatorsTab {
             blocks.push(PageBlock::plain(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
+                    .justify_end()
                     .gap(px(12.0))
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(static_note(&p, error, true)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(px(200.0))
+                            .min_w_0()
+                            .child(static_note(&p, error, true)),
+                    )
                     .child(retry),
             ));
         }

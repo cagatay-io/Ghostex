@@ -6,9 +6,20 @@
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::hotkeys_and_palette::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn add_agents_registered_terminal_tab(
@@ -41,6 +52,19 @@ impl GhostexGpuiApp {
         startup_text: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            let Some(project_id) = self.view_project_id().map(str::to_string) else {
+                return;
+            };
+            let run = crate::app::islands::start::Run {
+                title,
+                text: startup_text.trim().to_string(),
+                working_directory,
+            };
+            self.islands_run(&project_id, run, cx);
+            return;
+        }
         self.create_registered_agents_terminal_with_launch(
             requested_pane_id,
             placement,

@@ -17,14 +17,19 @@
 mod menus;
 mod motion;
 mod page;
+mod page_actions;
 mod parts;
 mod render;
 mod rows;
 mod run;
 
-#[cfg(not(ghostex_web))]
+pub(crate) use menus::on_this_client;
 pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
+pub(crate) use page_actions::PageAnswerChange;
+#[cfg(not(ghostex_web))]
+pub(crate) use page_actions::import_page_answers;
+pub(crate) use rows::{is_notice, row_icon};
 
 #[cfg(not(ghostex_web))]
 use ghostex_gx_core::SessionKey;
@@ -43,6 +48,11 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = self.inbox_takeover_view(window, cx);
+        #[cfg(not(ghostex_web))]
+        {
+            let in_gx_air = self.gx_air_on();
+            view.update(cx, |page, _| page.in_gx_air = in_gx_air);
+        }
         div()
             .relative()
             .size_full()
@@ -130,7 +140,12 @@ impl GhostexGpuiApp {
 
     /// Opens a row's page where a link to a page opens.
     #[cfg(not(ghostex_web))]
-    fn open_inbox_page(&mut self, session: &SessionKey, url: &str, cx: &mut Context<Self>) {
+    pub(in crate::app) fn open_inbox_page(
+        &mut self,
+        session: &SessionKey,
+        url: &str,
+        cx: &mut Context<Self>,
+    ) {
         let remote = session.machine.remote_id().map(|machine_id| {
             crate::app::helpers::GpuiRemoteProjectReference {
                 remote_machine_id: machine_id.to_string(),

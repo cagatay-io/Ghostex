@@ -246,6 +246,15 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKey", J::Str("gitActionsTitlebarButtonHidden")),
         ("title", J::Str("Git actions")),
     ]),
+    // CDXC:Titlebar 2026-12-26 DECISION: User, on Work moving under the three dots: "i should be able to just disable it from customize basically" (render/workarea_header/header_pins.rs in the desktop app).
+    J::Obj(&[
+        ("description", J::Str("Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it.")),
+        ("category", J::Str("header-buttons")),
+        ("id", J::Str("work")),
+        ("placement", J::Str("titlebar-button")),
+        ("settingsKey", J::Str("workTitlebarButtonHidden")),
+        ("title", J::Str("Work")),
+    ]),
     // CDXC:Extensions 2026-10-01 DECISION:
     // User: "I want Actions to be an extension, and if I disable it then it should hide it from the settings and hide the button at the top of the screen (disables this whole feature), default to off." The switch is a new key (`actionsHidden`, default on = hidden) rather than the old `quickActionsTitlebarButtonHidden`, because the settings file stores every default, so the old key's saved `false` cannot tell a user who turned Actions on from one who never touched it; everyone starts with Actions off and their saved actions are kept.
     J::Obj(&[
@@ -275,7 +284,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:CloudBoxes 2026-11-27 DECISION:
     // User: "cloud boxes should be a staff picks extension to show that item in the sidebar of settings", and (Q5275) "Off for new users (keep it on for anyone who already set up a Cloud Box or provider)". This supersedes D11's "on everywhere" default: `cloudBoxesEnabled` is off by default (data/defaults.rs, the one place), the card is in Extensions > Staff picks (Work on code), and Settings > Cloud Boxes is in the Settings rail only while it is on (`settingsPages`). apps/desktop/src/shared_settings/cloud_boxes_default.rs keeps it on, once, for anyone who already connected a provider, made a box or used agentbox.
     J::Obj(&[
-        ("description", J::Str("Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox.")),
+        ("description", J::Str("Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox.")),
         ("category", J::Str("features")),
         ("id", J::Str("cloudBoxes")),
         ("placement", J::Str("feature")),
@@ -649,17 +658,29 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now.
     J::Obj(&[
-        ("description", J::Str("A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic.")),
+        ("description", J::Str("A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("islandsEnabled")),
-        ("settingKeys", J::Arr(&[J::Str("backgroundModelFlowLanes"), J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys")])),
+        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys")])),
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Ghostex Flow")),
         ("badge", J::Str("Beta")),
         ("platforms", J::Arr(&[J::Str("macos")])),
+    ]),
+    // CDXC:GxAir 2026-12-26 DECISION: User, on the Gx Air prototype: "please build this and merge it directly into main but put it as disabled beta extension". Off, nothing in the window changes; on, it only adds Switch to Gx Air to the sidebar's menu.
+    J::Obj(&[
+        ("description", J::Str("A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("gxAir")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("gxAirEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Gx Air")),
+        ("badge", J::Str("Beta")),
     ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.
     // CDXC:SessionChat 2026-11-09 DECISION: User, after picking design C for the tool calls ("one

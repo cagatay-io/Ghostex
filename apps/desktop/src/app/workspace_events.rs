@@ -38,6 +38,7 @@ impl GhostexGpuiApp {
         &self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,
         page: ProjectWorkareaRealRuntimeUrl,
+        loaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
         cx: &mut gpui::Context<Self>,
     ) -> cef::ProjectWorkareaBridgeEventHandler {
         let app = cx.entity().downgrade();
@@ -46,14 +47,17 @@ impl GhostexGpuiApp {
 
         Rc::new(move |event: cef::ProjectWorkareaBridgeEvent| {
             let app = app.clone();
-            let page = page.clone();
+            let (page, loaded) = (page.clone(), loaded.clone());
             let mut async_cx = async_cx.clone();
             foreground
                 .spawn(async move {
                     let _ = app.update_in(&mut async_cx, |this, window, cx| {
-                        this.receive_project_workarea_bridge_event(
-                            slot_key, page, event, window, cx,
-                        );
+                        let pane = this.view_scope_of_page(slot_key, &loaded);
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.receive_project_workarea_bridge_event(
+                                slot_key, page, event, window, cx,
+                            );
+                        });
                     });
                 })
                 .detach();
@@ -209,12 +213,13 @@ impl GhostexGpuiApp {
                             }),
                         };
                         if let Some(annotation) = annotation {
-                            self.deliver_page_annotation(annotation, cx);
+                            // Files follow the strip, so there is no other project to go to.
+                            self.deliver_page_annotation(annotation, None, cx);
                         }
                         self.dispatch_manage_files_answer(&page, &response.to_string(), cx);
                     } else if action == "annotationSendTarget" {
                         let response =
-                            self.docs_annotation_send_target_response(&action, &request_id);
+                            self.docs_annotation_send_target_response(&action, &request_id, cx);
                         self.dispatch_manage_files_answer(&page, &response.to_string(), cx);
                     } else {
                         let content =
@@ -328,6 +333,7 @@ impl GhostexGpuiApp {
                     })
                     .map(|parked| &parked.owned)
             })
+            .or_else(|| self.island_view_page_at(slot_key, page))
             .map(|owned| owned.surface.clone());
         let Some(surface) = surface else {
             return;
@@ -499,7 +505,13 @@ impl GhostexGpuiApp {
         CDXC:CefRuntime 2026-11-28 WHY:
         12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, which says the browser component is loading until it is in. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
         */
-        if link_fallback && link_needs_system_browser(&message, remote_machine_id.as_deref()) {
+        // CDXC:GxAir 2026-12-26 DECISION: User: no internal browser in Gx Air, so a link opens in the system's. A page that one cannot reach (another computer's localhost) needs Gx Max, and says so. A page an agent opens for itself still loads in the Browser, out of sight.
+        let system_browser = link_needs_system_browser(&message, remote_machine_id.as_deref())
+            || (self.gx_air_on() && remote_machine_id.is_none());
+        if link_fallback && !system_browser && self.gx_air_keeps_out(cx) {
+            return;
+        }
+        if link_fallback && system_browser {
             if let Some(url) = normalize_address(&message.url) {
                 let _ = gpui_open_external_http_url(&url);
             }

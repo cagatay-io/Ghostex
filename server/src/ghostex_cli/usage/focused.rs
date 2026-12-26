@@ -601,23 +601,26 @@ ghostex agents guide (Rename a session) has the rules.
 }
 
 pub fn guide_usage() -> String {
-    "Ghostex Help - the built-in guide that explains and configures Ghostex
+    "Ghostex guide - installed-release local guide and doc entry points
 
 Usage:
-  gx guide                       Show where to search the downloaded Markdown guide
+  gx guide                       Show doc entry points and where to search the downloaded guide
   gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys, connectors
-  gx guide list                  List the chapters
+  gx guide list                  List installed chapters
   gx guide --help
 
-Answering for the user:
-  An agent asked how Ghostex works, or asked to change a setting, follows
-  ghostex help guide: read ghostex guide (and the settings or hotkeys
-  chapter) before answering, find the exact key with ghostex settings list or
-  get, confirm the change with the user, apply it with ghostex settings set,
-  and verify with settings get. Settings agents may not write are opened for
-  the user with settings open.
+Doc entry points:
+  ghostex docs                   Public ghostex.dev/docs (search, read, export, open; includes For Agents pages)
+  ghostex guide <chapter>        Installed-release local guide matching this binary
+  ghostex help guide             Ghostex Help prompt (answering user questions, editing settings/themes/hotkeys)
+  ghostex agent-guide            Compact quickstart for agents running inside Ghostex
+
+Changing settings for the user:
+  Find keys with `ghostex settings list` / `get`, apply with `ghostex settings set`
+  or `ghostex features on|off <name>`, and open owner-only rows with `ghostex settings open`.
 
 Related commands:
+  ghostex docs --help
   ghostex help guide
   ghostex settings --help
 "
@@ -741,9 +744,9 @@ Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
   Options, Map it, Ask me in a form; Browser use, Computer use, Embedded
   Browser use, Fix and prove, Second opinion; Triage, Image Gen, Video Gen,
-  Lead, Plan with workers, Swarm, Auto balance, Try it in a worktree, Ship
-  it, Save to Docs, Steps for me, Add to Pings, Inbox it!, Schedule it,
-  Tell me when done; or their own).
+  Lead, Plan with workers, Swarm, Auto balance, Try it in a worktree, Heavy
+  work on a box, Ship it, Save to Docs, Steps for me, Add to Pings,
+  Inbox it!, Schedule it, Tell me when done; or their own).
   Ghostex adds its prompt under that message in a <ghostex-system> block; do
   what it asks in your answer, after reading the guide it names.
   `gx visual boosts` lists them and edits or resets their prompts.
@@ -1073,8 +1076,9 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
-  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--review "<what to check>"] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
+  ghostex needs-you suggest "<what is wrong, one line>" --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>] [--same S<n> | --new]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1096,7 +1100,7 @@ then opens only that window (and offers the chat if it closed); approvals and qu
 Ghostex keep opening the chat.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
 text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
-code, the steps. The row above the chat shows the title only; the detail is in Details.
+code, the steps. The row above the chat shows the title only; the detail is on the card it opens.
 For a local file in a to-do or status, write [Report](</absolute/path with spaces/report.html>).
 Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
@@ -1127,6 +1131,14 @@ in the Inbox, above Finished, with your words on its card; say in one or two sen
 at and where. A Live page that asks nothing, a report with pictures and work whose pull request
 is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
 a message and means go ahead: merge what was waiting. Leave it out for plain news.
+suggest: something you came across that is worth fixing but is not your task. It goes quietly under
+Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
+presses Do it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
+tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
+slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
+something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.
+If it may be there already, it is not sent and you are shown the ones like it: --same S12 adds
+yours to that one's count, --new sends it as something else. One the user dismissed stays away.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
@@ -1180,6 +1192,10 @@ pub fn secret_usage() -> String {
     r#"Usage:
   ghostex secret guide              How to ask for a secret and use it safely (sudo, 1Password)
   ghostex secret request --label <text> --reason <text> [--placeholder <text>] [--timeout-minutes N] [--ask-again] [--session <alias|id|title>]
+  ghostex secret withdraw <id>      Close a card you no longer need after the user wrote back
+  ghostex secret list               What each saved secret is for (never its value)
+  ghostex secret about <file>       What the secret in this file is for
+  ghostex secret describe <file> --label <text> [--reason <text>]
   ghostex secret providers [list]
   ghostex secret providers add --name <text> --account <1Password account>
   ghostex secret providers remove <id>
@@ -1189,6 +1205,7 @@ request: shows a private card in the calling session's chat (or --session's) ask
 (a password, API key or token) and waits for the answer (10 minutes unless --timeout-minutes,
 at most 60). The value never enters the chat, the transcript or your context. Prints JSON:
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
+  {"status":"replied","reply":"…","id":"…","next":"…"}       exit code 1; the user wrote back, the card is still open
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
 The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
 which). Asking again for the same --label while its card is open waits on that card (no second
@@ -1200,6 +1217,11 @@ For a sudo password: once `sudo -n <command>` fails for lack of a password, run
 (the file replaces the command's stdin, so give the command its input as a file argument).
 Never print, echo, copy or commit the value. The user may answer with a 1Password reference
 (op://vault/item/field) when a 1Password provider is set up; Ghostex reads it for them.
+
+list, about, describe: Ghostex keeps the label and the reason of every secret with its file, and
+the chat that asked. list shows them all, and the file of those you may use: your own and your
+coordinator's in this project. Older files may have no name; describe gives one its name,
+except the oldest, which are deleted soon and have to be asked for again.
 
 providers: the 1Password accounts Ghostex reads saved keys and tokens from (Settings >
 Secrets). They need the 1Password CLI (op) signed in on this computer. check reads one

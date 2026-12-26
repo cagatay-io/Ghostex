@@ -12,9 +12,9 @@ use serde_json::{json, Map, Value};
 use super::store::{self, NeedsYouRecord, NewItem};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
-use crate::server::AppState;
+use crate::server::{after_approval, AppState};
 
-pub(crate) const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
+pub const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
 
 fn text(params: &Map<String, Value>, key: &str) -> String {
     params
@@ -561,20 +561,31 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                 }
             };
+            let kind = text(params, "kind");
+            if kind.eq_ignore_ascii_case("suggestion") {
+                return super::suggestions::post(
+                    state,
+                    db,
+                    repository,
+                    params,
+                    &owner,
+                    &key,
+                    &from_thread,
+                );
+            }
             let _lock = store::write_lock();
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
-            let kind = text(params, "kind");
             let review = super::review::what_to_check(params.get("review"))?;
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
-            let mut title = text(params, "title");
+            let title = text(params, "title");
             // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
             // `explicit-milestone-only`):
             // While a worker thread's attached work item (or its multi-step parent / shared R#
             // group) is still open, `needs-you status` (without `--checkpoint`) updates In
             // progress silently instead of dropping a mid-step Seen card into Inbox > Finished.
             if let Some(ref thread) = thread {
-                if !kind.eq_ignore_ascii_case("suggestion") && !checkpoint {
+                if !checkpoint {
                     if let Ok(all_items) = crate::coordinators::list_work_items(db, &owner) {
                         if let Some(reason) = crate::coordinators::thread_midstep_hold_reason(
                             &all_items,
@@ -615,35 +626,29 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                 }
             }
-            if kind.eq_ignore_ascii_case("suggestion")
-                && !title.to_ascii_lowercase().starts_with("suggestion:")
-            {
-                title = format!("Suggestion: {title}");
-            }
+            // Everything an agent sends here is for the user and shows on the card at once
+            // (gx-chat-core extras/inbox_statuses.rs `words_of` has the user's decision): `--details`
+            // joins the detail, so an app or phone that still folds it shows it too.
+            let detail = [text(params, "detail"), text(params, "details")]
+                .into_iter()
+                .filter(|words| !words.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
             let mut note = record.add_status_with_kind(
                 &title,
-                &text(params, "detail"),
+                &detail,
                 &from_thread,
                 &crate::coordinators::now_iso(),
                 &kind,
             )?;
             let availability = text(params, "availability");
-            let details = text(params, "details");
             let link_raw = text(params, "link");
             let action = parse_status_action_link(&link_raw);
-            if !availability.is_empty()
-                || !details.is_empty()
-                || action.is_some()
-                || review.is_some()
-            {
+            if !availability.is_empty() || action.is_some() || review.is_some() {
                 if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
                     if !availability.is_empty() {
                         stored.availability = availability.clone();
                         note.availability = availability;
-                    }
-                    if !details.is_empty() {
-                        stored.details = details.clone();
-                        note.details = details;
                     }
                     if let Some(act) = action {
                         stored.action = Some(act.clone());
@@ -890,6 +895,9 @@ pub(crate) fn handle_needs_you_request_with_window(
                     "Ghostex asked {tag} itself, so only the user answers it or puts it away."
                 )));
             }
+            if after_approval::is_card(db, &project_id, &session_id, &tag) {
+                return Err(bad(after_approval::ONLY_THE_USER));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -941,46 +949,6 @@ pub(crate) fn add_ghostex_item(
     title: &str,
     detail: &str,
 ) -> Result<String, DomainStateError> {
-    add_ghostex_item_of_kind(
-        state, db, repository, project_id, session_id, title, detail, "",
-    )
-}
-
-/// [`add_ghostex_item`] for a to-do that only brings back something the user was already asked
-/// (an older coordinator's open ask moved to its successor): marked a reminder
-/// (`store::REMINDER_KIND`), so every Inbox draws it with a clock.
-pub(crate) fn add_ghostex_reminder(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    title: &str,
-    detail: &str,
-) -> Result<String, DomainStateError> {
-    add_ghostex_item_of_kind(
-        state,
-        db,
-        repository,
-        project_id,
-        session_id,
-        title,
-        detail,
-        store::REMINDER_KIND,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn add_ghostex_item_of_kind(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    title: &str,
-    detail: &str,
-    kind: &str,
-) -> Result<String, DomainStateError> {
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
@@ -1004,11 +972,6 @@ fn add_ghostex_item_of_kind(
         floor,
         &crate::coordinators::now_iso(),
     )?;
-    if !kind.is_empty() {
-        if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
-            open.kind = kind.to_string();
-        }
-    }
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
@@ -1201,7 +1164,7 @@ fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
 }
 
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
-/// collapsed Details Markdown and single footer action link, Q1091-Q1092 pre-seen Recent logging).
+/// text for agents and single footer action link, Q1091-Q1092 pre-seen Recent logging).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StatusNoteExtras {
     pub(crate) availability: String,
@@ -1314,7 +1277,10 @@ pub(crate) fn add_auto_status_note_with_extras(
                 .iter()
                 .any(|existing| same_work(existing) && existing.detail == clean_detail)
         };
-        if known {
+        if known
+            || (kind == "suggestion"
+                && super::suggestions::is_known(&record, &clipped_title, &clean_detail))
+        {
             return None;
         }
         // The item finished again before the user read its last card: the new words replace it.
@@ -1436,6 +1402,61 @@ pub(crate) fn update_ghostex_item(
     Ok(true)
 }
 
+/// [`update_ghostex_item`] for a question [`add_ghostex_question`] filed: its detail and answers.
+pub(crate) fn update_ghostex_question(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: &(String, String),
+    tag: &str,
+    detail: &str,
+    answers: &[String],
+) -> Result<bool, DomainStateError> {
+    let _lock = store::write_lock();
+    let session = session_of(repository, &chat.0, &chat.1)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let Some(item) = record
+        .open
+        .iter_mut()
+        .find(|item| item.tag.eq_ignore_ascii_case(tag))
+    else {
+        return Ok(false);
+    };
+    if item.detail != detail || item.answers != answers {
+        item.detail = detail.to_string();
+        item.answers = answers.to_vec();
+        store::write(db, &chat.0, &chat.1, &record)?;
+        changed(state, db, repository, &chat.0, &chat.1, &record);
+    }
+    Ok(true)
+}
+
+/// Marks the open to-dos among `tags` as reminders: work has waited a day on them
+/// (coordinators/question_waits.rs).
+pub(crate) fn remind_of(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: &(String, String),
+    tags: &std::collections::HashSet<String>,
+) -> Result<(), DomainStateError> {
+    let _lock = store::write_lock();
+    let session = session_of(repository, &chat.0, &chat.1)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let mut marked = false;
+    for item in &mut record.open {
+        if item.kind.is_empty() && tags.contains(&item.tag.to_ascii_uppercase()) {
+            item.kind = store::REMINDER_KIND.to_string();
+            marked = true;
+        }
+    }
+    if marked {
+        store::write(db, &chat.0, &chat.1, &record)?;
+        changed(state, db, repository, &chat.0, &chat.1, &record);
+    }
+    Ok(())
+}
+
 /// Whether the to-do `tag` is still open on the session (the user has not pressed Done).
 pub(crate) fn ghostex_item_open(session: &Value, tag: &str) -> bool {
     NeedsYouRecord::of(session)
@@ -1488,6 +1509,7 @@ fn changed_with_sync(
     record: &NeedsYouRecord,
 ) -> crate::notification_feed::screen_target::SyncResult {
     remember(project_id, session_id, record);
+    crate::inbox_list::hurry();
     let sync =
         super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
     crate::server::republish_session_chat(state, project_id, session_id);
@@ -1659,6 +1681,9 @@ pub(crate) fn route_board_answer(
             "Only the user can answer this question about their limit resets. Tell them it is waiting in the Inbox.",
         ));
     }
+    if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
+        return Err(bad(after_approval::ONLY_THE_USER));
+    }
     let open_title = record
         .open
         .iter()
@@ -1733,20 +1758,31 @@ pub(crate) fn route_board_answer(
             "standingRuleActivated": activated,
         })));
     }
-    let mut after_approval_triggered = false;
-    if outcome == "answered" && owner_caller {
-        after_approval_triggered = crate::server::notify_after_approval_for_session(
+    let mut reply = json!({ "item": tag, "answered": words, "settled": true });
+    if outcome != "answered" || !owner_caller {
+        return Ok(Some(reply));
+    }
+    let start_card = after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words);
+    if start_card == Some(true) {
+        // The coordinator hears it as its rules starting, so the clients send no message about it
+        // and one from a phone app that still does (11.2.1) is dropped.
+        reply["afterApprovalTriggered"] = json!(true);
+        reply["forwardedToThread"] = json!(true);
+        crate::coordinators::record_forwarded_ask_echo(&coord_key, "", &tag, &words);
+    } else if start_card.is_none() && open_title != after_approval::CARD_TITLE {
+        after_approval::note_answer(
             state,
             db,
             &project_id,
             &session_id,
-            &tag,
-            &open_title,
-        );
-    }
-    let mut reply = json!({ "item": tag, "answered": words, "settled": true });
-    if after_approval_triggered {
-        reply["afterApprovalTriggered"] = json!(true);
+            after_approval::Subject {
+                reference: &tag,
+                title: &open_title,
+                again: "",
+            },
+            crate::coordinators::approval_in(&open_title, &words),
+        )
+        .note_in(&mut reply);
     }
     Ok(Some(reply))
 }
@@ -1913,6 +1949,7 @@ pub(crate) fn withdraw_todos_with(
             .filter(|item| {
                 // Ghostex asked it, not this session: only the user takes it off their list.
                 !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
+                    && !after_approval::is_card(db, project_id, session_id, &item.tag)
             })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())

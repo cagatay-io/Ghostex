@@ -135,7 +135,12 @@ impl GhostexGpuiApp {
             return true;
         }
         cx.spawn(async move |this, cx| {
-            let read = gx_rpc(remote, "/api/readPresentationSnapshot", json!({})).await;
+            let read = gx_rpc(
+                remote,
+                "/api/readPresentationSnapshot",
+                json!({ "probe": true, "iconRefs": true }),
+            )
+            .await;
             // The answer is `{ snapshot }`, as the runtime's `fetchPresentationSnapshot` read it.
             let snapshot = read
                 .ok()
@@ -236,6 +241,9 @@ impl GhostexGpuiApp {
                         self.gx_store_create_terminal(Some(&group_id), cx).detach();
                     }
                     NewProjectStart::Nothing => {}
+                    NewProjectStart::Coordinator => {
+                        self.start_new_coordinator_draft(Some(group_id), cx);
+                    }
                 }
             }
         }

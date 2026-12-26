@@ -6,9 +6,10 @@
 
 pub(crate) mod agent_logins;
 mod boot_steps;
-pub(crate) mod box_link;
-pub(crate) mod box_mode;
+pub mod box_link;
+pub mod box_mode;
 mod connect;
+mod costs;
 mod create;
 pub(crate) mod device_removal;
 mod docker;
@@ -27,6 +28,7 @@ mod project;
 mod providers;
 mod reconcile;
 mod registry;
+mod runs;
 mod scheduler;
 mod secret_files;
 mod snapshots;
@@ -35,4 +37,14 @@ mod store;
 mod time;
 
 pub(crate) use project::without_credentials;
+pub(crate) use runs::{
+    agent_note, approval_for as run_approval_for, ask_approved, ask_denied, ask_is_moot, ask_words,
+    begin_early as begin_early_run, can_run, hold_raises, may_raise, one_line, own_raise,
+    raise_asked, raise_refusal, raise_request, starter, Asked, Starter, Told,
+};
 pub(crate) use scheduler::start_cloud_boxes_scheduler;
+
+/// The daily limit changed; clients read it again.
+pub(crate) fn spend_changed(state: &crate::server::AppState) {
+    events::broadcast_scope(state, &["spend"]);
+}

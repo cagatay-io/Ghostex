@@ -1005,7 +1005,7 @@
     {
       "key": "sidebarWhenClosed",
       "title": "When the sidebar is closed",
-      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
+      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -11369,6 +11369,7 @@
         "createAgentSession": "cmd+n",
         "createSession": "cmd+shift+t",
         "reopenClosedSession": "",
+        "openSearch": "cmd+k",
         "openCommandPalette": "cmd+shift+p",
         "openSessionSearchPalette": "cmd+p",
         "openProjectSearchPalette": "cmd+alt+shift+o",
@@ -11834,7 +11835,7 @@
     {
       "key": "coordinatorAwayAfter",
       "title": "I'm away after",
-      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.",
+      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "computers",
@@ -11902,7 +11903,7 @@
     {
       "key": "closeFinishedWorkers",
       "title": "Close finished workers",
-      "subtitle": "A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.",
+      "subtitle": "A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -11936,7 +11937,7 @@
     {
       "key": "coordinatorBoardView",
       "title": "Coordinator board opens as",
-      "subtitle": "What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
+      "subtitle": "What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -12049,6 +12050,17 @@
       "agentWritable": false
     },
     {
+      "key": "permissionsGbotLevels",
+      "title": "GBot levels",
+      "subtitle": "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "gbots",
+      "sectionTitle": "GBots",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "agentPermissionLevelProjects",
       "title": "Project levels",
       "subtitle": "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.",
@@ -12152,7 +12164,7 @@
     {
       "key": "stillAsks",
       "title": "What still asks",
-      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
+      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "stillAsks",
@@ -13485,18 +13497,6 @@
       "agentWritable": true
     },
     {
-      "key": "backgroundModelFlowLanes",
-      "title": "Let Flow keep lanes organized",
-      "subtitle": "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.",
-      "tab": "backgroundModel",
-      "tabTitle": "Background model",
-      "section": "backgroundModelJobs",
-      "sectionTitle": "What it runs",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
       "key": "customTitleCommand",
       "title": "Custom background command",
       "subtitle": "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.",
@@ -13951,9 +13951,42 @@
       "agentWritable": false
     },
     {
+      "key": "agentboxStatus",
+      "title": "AgentBox",
+      "subtitle": "A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudProviders",
+      "sectionTitle": "Providers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesPrices",
+      "title": "Prices",
+      "subtitle": "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudPrices",
+      "sectionTitle": "Prices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "cloudBoxesSpend",
       "title": "This month",
       "subtitle": "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudSpending",
+      "sectionTitle": "Spending",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesDailyLimit",
+      "title": "Daily limit",
+      "subtitle": "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudSpending",
@@ -14096,17 +14129,6 @@
       "tabTitle": "Cloud Boxes",
       "section": "cloudAgentLogins",
       "sectionTitle": "Agent logins for boxes",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "agentboxStatus",
-      "title": "agentbox",
-      "subtitle": "Install agentbox, the free open-source command line tool Ghostex uses to run agent sessions in boxes, see its version and whether Docker is running, and run its check.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "overview",
-      "sectionTitle": "More providers (agentbox)",
       "type": "ui",
       "agentWritable": false
     },
@@ -14612,6 +14634,18 @@
       "agentWritable": true
     },
     {
+      "key": "workTitlebarButtonHidden",
+      "title": "Hide Work",
+      "subtitle": "Hide Work from the ⋯ menu at the top of a chat, and the Work button from a popup.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "linear",
       "title": "Linear",
       "subtitle": "Open your team's issues and projects. Choose a home URL for each project or worktree.",
@@ -14887,6 +14921,17 @@
       "agentWritable": false
     },
     {
+      "key": "work",
+      "title": "Work",
+      "subtitle": "Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "quickActions",
       "title": "Actions",
       "subtitle": "Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row.",
@@ -14911,7 +14956,7 @@
     {
       "key": "cloudBoxes",
       "title": "Cloud Boxes",
-      "subtitle": "Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox.",
+      "subtitle": "Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15219,7 +15264,18 @@
     {
       "key": "islands",
       "title": "Ghostex Flow",
-      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "gxAir",
+      "title": "Gx Air",
+      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15578,7 +15634,7 @@
     {
       "key": "islandsEnabled",
       "title": "Ghostex Flow",
-      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15587,6 +15643,100 @@
       "default": false,
       "agentWritable": true,
       "availability": "Only on macOS."
+    },
+    {
+      "key": "gxAirEnabled",
+      "title": "Gx Air",
+      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirShowBig",
+      "title": "Gx Air: big picture",
+      "subtitle": "Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "enum",
+      "default": "ghost",
+      "options": [
+        {
+          "label": "The ghost",
+          "value": "ghost"
+        },
+        {
+          "label": "The icon",
+          "value": "icon"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirOpenPages",
+      "title": "Gx Air: open Live pages",
+      "subtitle": "Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "enum",
+      "default": "popup",
+      "options": [
+        {
+          "label": "Popup",
+          "value": "popup"
+        },
+        {
+          "label": "Beside the chat",
+          "value": "beside"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirArchiveAfter",
+      "title": "Gx Air: archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "enum",
+      "default": "3",
+      "options": [
+        {
+          "label": "After 1 day",
+          "value": "1"
+        },
+        {
+          "label": "After 3 days",
+          "value": "3"
+        },
+        {
+          "label": "After 7 days",
+          "value": "7"
+        },
+        {
+          "label": "After 14 days",
+          "value": "14"
+        },
+        {
+          "label": "After 30 days",
+          "value": "30"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "agentWritable": true
     },
     {
       "key": "debuggingHidden",
@@ -16267,8 +16417,8 @@
     },
     {
       "key": "computerMesh",
-      "title": "Your mesh",
-      "subtitle": "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.",
+      "title": "Your main computer",
+      "subtitle": "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
@@ -16279,7 +16429,7 @@
     {
       "key": "computerMeshAgentAccess",
       "title": "Agent access",
-      "subtitle": "While it is on for two computers in your mesh, their agents can read, message and start chats on each other.",
+      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
@@ -16723,7 +16873,7 @@
     {
       "key": "easyConnectRelay",
       "title": "Relay",
-      "subtitle": "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.",
+      "subtitle": "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
@@ -17027,7 +17177,7 @@
     {
       "key": "sharingDefaultExpiry",
       "title": "Default link expiry",
-      "subtitle": "How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Links stop immediately when stopped or when Ghostex quits.",
+      "subtitle": "How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Until then a link comes back by itself, at the same address, after Ghostex, the computer or the network was down.",
       "tab": "sharing",
       "tabTitle": "Share Links",
       "section": "defaults",
@@ -17521,8 +17671,8 @@
     },
     {
       "key": "connectorRulesTools",
-      "title": "Rules for one tool",
-      "subtitle": "The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
+      "title": "Allowed apps and tools",
+      "subtitle": "What agents may do without asking, app by app: everything in an app, or single tools, for example after Always allow on a card. Take any of it back here.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "rules",
@@ -17638,7 +17788,7 @@
     {
       "key": "heyGhostexEnabled",
       "title": "Listen for “Hey Ghostex”",
-      "subtitle": "Say the name in any app, talk, circle things on the screen and end with “over”. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens.",
+      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "heyGhostex",
@@ -17646,6 +17796,30 @@
       "type": "boolean",
       "default": false,
       "agentWritable": false
+    },
+    {
+      "key": "heyGhostexShortcutOn",
+      "title": "Open with a shortcut",
+      "subtitle": "Press it in any app and type what you want. Enter sends it, and nothing you say goes into it until you press the microphone button. Works without listening for the name.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexShortcut",
+      "title": "Shortcut",
+      "subtitle": "Click it and press the keys you want.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "string",
+      "default": "cmd+ctrl+d",
+      "agentWritable": true
     },
     {
       "key": "heyGhostexSetup",
@@ -18667,7 +18841,7 @@
     {
       "key": "flowSwipeKeys",
       "title": "Move around Flow",
-      "subtitle": "Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane.",
+      "subtitle": "Hold these keys and swipe with two fingers to move between projects and along what is open in one, whatever is under the pointer. A mouse wheel goes from project to project.",
       "tab": "hotkeys",
       "tabTitle": "Hotkeys",
       "section": "swipeScroll",
@@ -18745,7 +18919,7 @@
     {
       "key": "flowSidewaysWheelKeys",
       "title": "Move sideways with a mouse wheel",
-      "subtitle": "Hold these keys and turn the mouse wheel to move along the lane in Flow.",
+      "subtitle": "Hold these keys and turn the mouse wheel to move along what is open in a project in Flow.",
       "tab": "hotkeys",
       "tabTitle": "Hotkeys",
       "section": "swipeScroll",
@@ -19023,8 +19197,8 @@
     },
     {
       "id": "catchUpRead",
-      "title": "Catch up: Seen",
-      "description": "While Catch up is open, mark the current item seen and go on.",
+      "title": "Catch up: Seen or Next",
+      "description": "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
       "defaultKey": "right",
       "noTerminalBinding": true
     },
@@ -19044,8 +19218,8 @@
     },
     {
       "id": "catchUpDetails",
-      "title": "Catch up: Details",
-      "description": "While Catch up is open, show or hide the current item's details.",
+      "title": "Catch up: For agents",
+      "description": "While Catch up is open, show or hide the links and numbers agents use on the current item.",
       "defaultKey": "d",
       "noTerminalBinding": true
     },
@@ -19304,9 +19478,16 @@
       "terminalDefaultKey": ""
     },
     {
+      "id": "openSearch",
+      "title": "Search",
+      "description": "Search everything in one place: chats, messages, files, projects, settings, commands and more.",
+      "defaultKey": "cmd+k",
+      "terminalDefaultKey": "cmd+shift+k"
+    },
+    {
       "id": "openCommandPalette",
-      "title": "Open Quick Access: Commands",
-      "description": "Open Ghostex Quick Access on Commands.",
+      "title": "Search: Commands",
+      "description": "Open the search on Commands.",
       "defaultKey": "cmd+shift+p",
       "retiredDefaultKeys": [
         "cmd+k"
@@ -19315,23 +19496,23 @@
     },
     {
       "id": "openSessionSearchPalette",
-      "title": "Open Quick Access: Recent Sessions",
-      "description": "Open Ghostex Quick Access on Recent Sessions.",
+      "title": "Search: Chats",
+      "description": "Open the search on Chats, the most recent ones first.",
       "defaultKey": "cmd+p",
       "terminalDefaultKey": "cmd+p",
       "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+p"
     },
     {
       "id": "openProjectSearchPalette",
-      "title": "Open Quick Access: Recent Projects",
-      "description": "Open Ghostex Quick Access on Recent Projects.",
+      "title": "Search: Projects",
+      "description": "Open the search on Projects, the most recent ones first.",
       "defaultKey": "cmd+alt+shift+o",
       "terminalDefaultKey": "cmd+alt+shift+o"
     },
     {
       "id": "openQuickAccessFiles",
-      "title": "Open Quick Access: Files",
-      "description": "Open Ghostex Quick Access on Files to find a file in your projects and open it.",
+      "title": "Search: Files",
+      "description": "Open the search on Files to find a file in your projects and open it.",
       "defaultKey": "cmd+o",
       "terminalDefaultKey": "cmd+o",
       "windowsLinuxTerminalDefaultKey": "cmd+shift+y"
@@ -19665,8 +19846,8 @@
     },
     {
       "id": "stashedPrompts",
-      "title": "Saved Prompts",
-      "description": "Open saved prompts for the focused agent session.",
+      "title": "Search: Prompts",
+      "description": "Open the search on your saved prompts for the focused chat.",
       "defaultKey": "cmd+alt+s",
       "windowsLinuxDefaultKey": "cmd+shift+s",
       "retiredDefaultKeys": [

@@ -42,8 +42,7 @@ pub fn handle_with_ids(
         ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
-        | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint => {
+        | ActionKind::SaveAsBoost => {
             crate::extras::boosts::handle(state, action, &mut next_request_id)
         }
         ActionKind::DismissNativeSwitchOffer => {
@@ -102,6 +101,12 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        ActionKind::SetAutopilot => crate::extras::autopilot::save(
+            state,
+            action.params["everywhere"] == true,
+            action.params["on"] == true,
+            next_request_id(),
+        ),
         ActionKind::RunChatExtensionAction => {
             crate::extras::chat_extensions::run(state, action, next_request_id())
         }
@@ -372,6 +377,39 @@ pub fn handle_with_ids(
                 params: Box::new(params),
             }]
         }
+        ActionKind::TakeBackAnswer | ActionKind::PutAnswerBack => {
+            let id = text(action, "id").trim().to_string();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let undo = action.kind == ActionKind::PutAnswerBack;
+            let request_id = next_request_id();
+            let panels = &mut state.extras.panels;
+            panels.taken_back_notice = (!undo).then(|| crate::state::TakenBackNotice {
+                id: id.clone(),
+                toast_id: request_id,
+                until_ms: context.now_millis() + WITHDRAW_UNDO_TOAST_MS,
+                done: false,
+            });
+            panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::TakeBack {
+                    id: id.clone(),
+                    undo,
+                },
+            );
+            state.core.request_publish();
+            let params = if undo {
+                json!({ "pageId": id, "undo": true })
+            } else {
+                json!({ "pageId": id })
+            };
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::TakeBackVisualPageAnswers,
+                params: Box::new(params),
+            }]
+        }
         ActionKind::RequestPageChanges => {
             let id = text(action, "id")
                 .trim()
@@ -639,8 +677,10 @@ pub fn handle_with_ids(
                 } else {
                     crate::extras::inbox_statuses::mark_note_seen(state, id, true, request_id)
                 };
-                if let Some(effect) = sent {
-                    effects.push(effect);
+                effects.extend(sent);
+                // One whose call before is still on its way sends its own after that.
+                let requests = &state.extras.panels.board_change_requests;
+                if requests.contains_key(&request_id) {
                     seen_statuses.push(id.clone());
                 }
             }
@@ -675,8 +715,15 @@ pub fn handle_with_ids(
             {
                 return effects;
             }
+            // Suggestions' Dismiss all.
+            let only_suggestions = pages.is_empty()
+                && cleared_tags.is_empty()
+                && read_pings.is_empty()
+                && crate::extras::inbox_statuses::all_suggestions(state, &seen_statuses);
             let label = if approve {
                 approved_label(approved.len())
+            } else if only_suggestions {
+                format!("Dismissed {}", seen_statuses.len())
             } else {
                 undo_label(
                     pages.len() + seen_statuses.len(),
@@ -854,6 +901,13 @@ pub fn handle_with_ids(
                 .into_iter()
                 .collect()
         }
+        ActionKind::AnswerOwnerAsk => crate::extras::owner_asks::answer(state, action)
+            .into_iter()
+            .collect(),
+        ActionKind::OwnerAskSettled => {
+            crate::extras::owner_asks::settled(state, action);
+            Vec::new()
+        }
         ActionKind::ComposerCard
             if action.param("card").and_then(Value::as_str)
                 == Some(crate::extras::chat_extensions::REPLACE_CARD) =>
@@ -884,7 +938,8 @@ pub fn handle_with_ids(
 
         ActionKind::SearchOpen => {
             let query = action.param("query").and_then(Value::as_str);
-            search::open_with_query(&mut state.extras.search, query);
+            let message = action.param("messageId").and_then(Value::as_str);
+            search::open_with_query(&mut state.extras.search, query, message);
             Vec::new()
         }
         ActionKind::SearchClose => {

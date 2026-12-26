@@ -2,8 +2,10 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_app_modal_sidebar_command(
@@ -229,6 +231,17 @@ impl GhostexGpuiApp {
             }
             "requestProjectFiles" | "openProjectFile" => {
                 self.handle_gpui_app_modal_project_files_command(command_type, command, window, cx);
+            }
+            command_type
+                if crate::app::gx_store::QUICK_ACCESS_SEARCH_TYPES.contains(&command_type) =>
+            {
+                self.gx_store_answer_quick_access_search(command_type, command, cx);
+            }
+            command_type
+                if crate::app::quick_access::open_found::QUICK_ACCESS_FOUND_TYPES
+                    .contains(&command_type) =>
+            {
+                self.open_quick_access_found(command_type, command, window, cx);
             }
             command_type
                 if crate::app::quick_access::commands::QUICK_ACCESS_COMMAND_ROW_TYPES

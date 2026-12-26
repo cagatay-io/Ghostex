@@ -13,7 +13,9 @@ pub(crate) mod sidebar_bridge_manifest;
 // back to windowed pages.
 mod start_guard;
 mod windowless_pages;
-pub(crate) use start_guard::{flow_pages_gave_up, note_finished_start, note_flow_page};
+pub(crate) use start_guard::{
+    flow_pages_gave_up, gx_air_gave_up, note_finished_start, note_flow_page, note_gx_air,
+};
 pub(crate) use windowless_pages::{
     WINDOWLESS_WEB_VIEWS_KEY, WindowedReason, arm_blank_page_watchdog, note_windowless_frame,
     start_windowless_pages, take_switched_back, windowed_reason, windowless_pages,
@@ -59,7 +61,15 @@ pub use shell::*;
 #[cfg(target_os = "linux")]
 pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
 #[cfg(target_os = "macos")]
-pub(crate) use platform::{current_scroll_wheel_phases, main_menu_takes_current_function_key};
+pub(crate) use platform::{
+    current_scroll_age, current_scroll_wheel_phases, main_menu_takes_current_function_key,
+};
+
+/// Seconds since the scroll being handled now happened; 0 where that is not known.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn current_scroll_age() -> f64 {
+    0.0
+}
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn current_scroll_wheel_phases() -> Option<(u32, u32)> {

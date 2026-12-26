@@ -15,9 +15,12 @@ use gpui::{
     deferred, div, px,
 };
 
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 /// A dropdown drawn inside the main window (`GhostexGpuiApp::titlebar_popup_in_window`).
 pub(crate) struct InWindowTitlebarPopup {

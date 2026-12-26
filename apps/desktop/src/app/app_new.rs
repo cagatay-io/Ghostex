@@ -92,6 +92,7 @@ impl GhostexGpuiApp {
         };
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
+        let gx_air = crate::app::gx_air::GxAir::restored(&mut shell_layout_state);
         let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
         let restored_panes = shell_layout_state
             .view_pane_layouts
@@ -141,7 +142,10 @@ impl GhostexGpuiApp {
         let pending_command_gxserver_cleanup =
             shell_layout_state.pending_command_gxserver_cleanup.clone();
         let browser_url = shell_layout_state.browser_tabs.active_address_value();
-        let pending_project_view_restore = shell_layout_state.unsettled_project_view_restore();
+        // Gx Air opens no view of Gx Max's (app/gx_air/).
+        let pending_project_view_restore = shell_layout_state
+            .unsettled_project_view_restore()
+            .filter(|_| !gx_air.on());
         let project_editor_auto_sleep_policy = ProjectEditorAutoSleepPolicySnapshot::read_current();
         let gpui_reduce_motion_enabled = gpui_macos_reduce_motion_enabled();
         // GPUI's own flag is what `cx.reduce_motion()` answers (the panel slides, the composer), and
@@ -233,6 +237,8 @@ impl GhostexGpuiApp {
                 titlebar_notification_bell_bounds: Rc::new(std::cell::Cell::new(None)),
                 titlebar_git_menu_state: None,
                 titlebar_actions_snapshot: Vec::new(),
+                titlebar_actions_project: None,
+                titlebar_actions_seen: HashMap::new(),
                 titlebar_actions_refresh_in_flight: false,
                 project_views: crate::app::project_views::ProjectViews::default(),
                 parked_project_workarea_surfaces: Vec::new(),
@@ -298,6 +304,7 @@ impl GhostexGpuiApp {
                 view_panel_maximized: shell_layout_state.view_panel_maximized,
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
+                gx_air,
                 islands,
                 agents_hub_takeover: None,
                 usage_takeover: None,
@@ -383,7 +390,7 @@ impl GhostexGpuiApp {
                 session_chat_composer_empty_reports: HashMap::new(),
                 pending_session_chat_composer_insert: HashMap::new(),
                 pending_session_chat_typed_keys: HashMap::new(),
-                storybook_annotation_bridge: None,
+                storybook_annotation_bridges: Vec::new(),
                 pending_session_terminal_composer_insert: HashMap::new(),
                 pending_session_chat_draft_handoffs: HashSet::new(),
                 session_chat_draft_capture_in_flight: HashSet::new(),
@@ -496,6 +503,7 @@ impl GhostexGpuiApp {
                 gpui_reduce_motion_enabled,
                 command_pane_side,
                 sidebar_width,
+                sidebar_chosen_width: sidebar_width,
                 sidebar_collapsed: restored_sidebar_collapsed,
                 sidebar_hidden_for_narrow_window: false,
                 main_window_fullscreen: false,
@@ -526,6 +534,7 @@ impl GhostexGpuiApp {
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
                 easy_connect_helper_notice: Default::default(),
+                main_card: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),

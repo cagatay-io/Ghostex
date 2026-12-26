@@ -10,10 +10,7 @@ pub(crate) struct NativeSidebarState {
     /// The Unified sidebar, installed only while Settings › Sidebar selects it
     /// (gx_store/unified_sidebar.rs); the classic snapshot below is still built and kept.
     pub(crate) unified: Option<Arc<super::unified::model::UnifiedSidebarSnapshot>>,
-    /// The lanes of Ghostex Flow while the window shows it (gx_store/lane_list.rs), listed in the
-    /// projects' place (listed.rs).
-    pub(crate) lanes: Option<Arc<NativeSidebarSnapshot>>,
-    /// What stands around that list (gx_store/flow_sidebar.rs, native_sidebar/flow/).
+    /// What only Ghostex Flow has in it (native_sidebar/flow/).
     #[cfg(not(ghostex_web))]
     pub(crate) flow: super::flow::FlowListState,
     /// A dragged project header is over this group, and below its middle when `true`.
@@ -53,8 +50,8 @@ pub(crate) struct NativeSidebarState {
     /// rename opens once the group is in the snapshot, and its header is scrolled into view once
     /// it has been drawn (render.rs, `begin_pending_group_rename`).
     pub(crate) pending_group_rename: Option<(String, web_time::Instant)>,
-    /// A project's group and the name its rename could not save, which its next Rename opens with.
-    pub(crate) refused_project_name: Option<(String, String)>,
+    /// A project's group and what Edit Project could not save for it, which it opens with next time.
+    pub(crate) refused_project_edit: Option<(String, crate::app::window::ProjectEdit)>,
     pub(crate) pending_group_reveal: Option<String>,
     /// The next draw of the docked list leaves its fill out (narrow_column.rs).
     pub(crate) bare: bool,

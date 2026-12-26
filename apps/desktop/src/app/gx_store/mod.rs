@@ -60,7 +60,8 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
-mod chat_move;
+mod chat_follow;
+pub(crate) mod chat_move;
 pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
@@ -71,7 +72,7 @@ mod computer_icons;
 #[cfg(all(target_os = "windows", not(ghostex_web)))]
 pub(crate) mod computer_input_report;
 pub(crate) mod computer_presence;
-mod coordinator_actions;
+pub(crate) mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
 mod default_agent;
@@ -82,12 +83,12 @@ mod diagnostics_project_docs;
 mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
+mod draft_send_move;
 mod effects;
-pub(crate) mod flow_agent;
 mod flow_keys;
-mod flow_lanes;
+pub(crate) mod flow_lanes;
 mod flow_new_chats;
-mod flow_sidebar;
+mod flow_scope;
 mod flow_sign_ins;
 mod focus_perform;
 mod focus_publish;
@@ -97,7 +98,6 @@ mod hud;
 mod inbox;
 mod indicators;
 #[cfg(not(ghostex_web))]
-mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;
@@ -119,8 +119,10 @@ mod project_docs;
 mod project_folders;
 mod quick_access_data;
 mod quick_access_files;
+mod quick_access_search;
 mod records_storage;
 mod remote_clients;
+mod remote_last_contact;
 mod remote_last_seen;
 mod remote_last_seen_prune;
 mod remote_project_docs;
@@ -212,16 +214,20 @@ pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{
-    COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, saved_machine_of_server,
+    COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
+    saved_machine_of_server,
 };
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk};
+pub(crate) use inbox::{
+    InboxItemRef, InboxSweep, InboxWrite, PageAsk, can_read_pings, can_sweep, offered,
+};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
+pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
 pub(crate) use remote_clients::enabled_remote_machines;
-#[allow(unused_imports)] // the first callers arrive with the runtime port's family commits
+pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]

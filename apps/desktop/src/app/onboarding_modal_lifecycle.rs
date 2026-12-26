@@ -311,7 +311,7 @@ impl GhostexGpuiApp {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
-                // Pair… on the phone step (CDXC:Onboarding 2026-12-10 in
+                // Pair on the phone step (CDXC:Onboarding 2026-12-10 in
                 // window/onboarding/phone_step.rs): Connect a phone opens now when there is a
                 // project; without one Add Project opens instead, and Connect a phone waits for
                 // the first reply (os_integration/first_run_onboarding.rs).
@@ -338,7 +338,7 @@ impl GhostexGpuiApp {
                     // launch focuses is the one the user types into.
                     FinishTarget::Chat(agent_id) if has_projects => {
                         self.defer_in_main_window(cx, move |app, _window, cx| {
-                            app.launch_agent_in_group(agent_id, None, None, None, cx);
+                            app.launch_agent_in_group(agent_id, None, None, None, false, cx);
                         });
                     }
                     FinishTarget::None | FinishTarget::Chat(_) => {

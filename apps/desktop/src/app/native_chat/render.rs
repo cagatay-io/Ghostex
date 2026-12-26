@@ -144,16 +144,11 @@ impl NativeChatView {
     /// CDXC:Theming 2026-11-25 DECISION:
     /// User, of the ASCII artwork showing through behind the chat's text and tables: "it is looking quite good actually ... do something to improve the visibility of this chat window". The chat keeps the artwork around it and draws its reading column on a panel of the theme's work area colour that fades out at its sides: 70% over a 160-point fade, after "the fede in the middle make it a little reansparent" (82%, then 60%) and "a litttle more fade for the chat".
     pub(super) fn art_reading_panel(&self, p: &ChatAppearance) -> Option<gpui::AnyElement> {
-        const MARGIN: f32 = 40.0;
         const FADE: f32 = 160.0;
-        const STRENGTH: f32 = 0.7;
-        if !crate::app::helpers::window_art_stylised() {
-            return None;
-        }
+        let panel = self.art_reading_column(p);
+        self.art_panel.set(panel);
+        let (column, solid) = panel?;
         let s = p.scale;
-        let pane = self.bounds.get().size.width.as_f32();
-        let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * s;
-        let solid = crate::app::helpers::workspace_background_color().opacity(STRENGTH);
         let clear = solid.opacity(0.0);
         let fade = |angle: f32| {
             div()
@@ -179,6 +174,19 @@ impl NativeChatView {
                 .child(fade(270.0))
                 .into_any_element(),
         )
+    }
+
+    /// How wide that panel is without its faded sides, and its colour.
+    fn art_reading_column(&self, p: &ChatAppearance) -> Option<(f32, gpui::Hsla)> {
+        const MARGIN: f32 = 40.0;
+        const STRENGTH: f32 = 0.7;
+        if !crate::app::helpers::window_art_stylised() {
+            return None;
+        }
+        let pane = self.bounds.get().size.width.as_f32();
+        let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * p.scale;
+        let solid = crate::app::helpers::workspace_background_color().opacity(STRENGTH);
+        Some((column, solid))
     }
 
     /// Decides this frame's `held_text_width`: while a window panel slides
@@ -249,6 +257,26 @@ impl NativeChatView {
             || self.snapshot["forkBranches"]["count"].as_u64().is_some()
     }
 
+    /// CDXC:GxAir 2026-12-26 DECISION:
+    /// User: "main thing is the pills bar above the chat box we'll need to move the stuff there to be in the sidebar instead". The chat and its box are otherwise Gx Max's own.
+    pub(crate) fn set_in_gx_air(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.in_gx_air = on;
+        // The header over the first row is taller in one than in the other.
+        if self.under_workarea_header {
+            self.remeasure_first_row();
+        }
+        cx.notify();
+    }
+
+    /// The header the chat passes under, which is window chrome and does not zoom with it.
+    pub(super) fn header_over_chat(&self) -> f32 {
+        match (self.under_workarea_header, self.in_gx_air) {
+            (false, _) => 0.0,
+            (true, false) => crate::app::consts::WORKAREA_HEADER_HEIGHT,
+            (true, true) => crate::app::consts::GX_AIR_HEADER_HEIGHT,
+        }
+    }
+
     /// True while the transcript shows its first row from its very top, so nothing sits above the
     /// header to fade out.
     /// Set by the app each frame from `agents_column_flows_under_workarea_header`; the first row is
@@ -258,11 +286,15 @@ impl NativeChatView {
             return;
         }
         self.under_workarea_header = under;
+        self.remeasure_first_row();
+        cx.notify();
+    }
+
+    fn remeasure_first_row(&mut self) {
         if self.list.item_count() > 0 {
             self.spliced_height
                 .splice(&self.list, || self.list.splice(0..1, 1));
         }
-        cx.notify();
     }
 
     /// Set by the app each frame from the pane's rails (`render_workspace_leaf`).
@@ -327,6 +359,8 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.settle_catch_up_keys(window, cx);
+        self.note_relayed_answers(window, cx);
         if self.maximized_window.is_none() {
             self.ensure_input_in_render(window, cx);
         }
@@ -519,8 +553,7 @@ impl Render for NativeChatView {
         let account_switch_card = self.render_account_switch_card(&p, cx);
         // The transcript that places the floating controls' own windows is not drawn while
         // covered, and outside window glass the scroll-bottom pill is drawn in the pane
-        // (scroll_bottom.rs). The Boost callout has no in-window fallback, so it stays owned by
-        // its own overlay window regardless of glass.
+        // (scroll_bottom.rs).
         if covered {
             self.hide_frosted_overlays(cx);
         } else if !(glass && crate::app::window::frosted_host::frosted_hosting_active()) {
@@ -533,7 +566,7 @@ impl Render for NativeChatView {
         let subagent_viewer = self.render_subagent_viewer(&p, window, cx);
         let edit_menu = self.edit_menu(window, cx);
         let session_details_dock = self.render_session_details_dock(&p, window, cx);
-        // A coordinator's board docks between the chat and Session details (coordinator_board.rs).
+        // A coordinator's board docks between the chat and Session details (coordinator_board/).
         let board_dock = self.render_coordinator_board_dock(&p, cx);
         // A side chat says whose it is, with Bring back and Delete (side_chats.rs).
         let side_chat_bar = self.side_chat_bar(&p, cx);
@@ -570,11 +603,13 @@ impl Render for NativeChatView {
             .text_size(px(14.0 * s))
             .line_height(px(22.75 * s))
             // Under window glass the transcript sits on the frosted column like the terminals do.
-            .bg(if crate::app::helpers::window_glass_active_in(window) {
-                gpui::transparent_black()
-            } else {
-                p.background
-            })
+            .bg(
+                if self.in_gx_air || crate::app::helpers::window_glass_active_in(window) {
+                    gpui::transparent_black()
+                } else {
+                    p.background
+                },
+            )
             .text_color(p.primary)
             .capture_any_mouse_down(|_, window, _| super::focus::reclaim_keyboard_focus(window))
             .capture_action(cx.listener(Self::scroll_bottom_action))

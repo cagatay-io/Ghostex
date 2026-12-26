@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ghostex_gx_core::flow_lanes::{flow_list, FlowDocument, FlowList};
+use ghostex_gx_core::flow_lanes::{flow_list, FlowCopies, FlowDocument, FlowList};
 use ghostex_gx_core::protocol::PresentationSnapshot;
 use ghostex_gx_core::unified_sidebar::unified_lane_inputs;
 use ghostex_gx_core::{
@@ -14,14 +14,14 @@ use ghostex_gx_core::{
 use serde_json::Value;
 
 /// One computer's sidebar and its server id.
-pub(crate) struct ComputerSidebar {
-    pub(crate) server_id: String,
-    pub(crate) snapshot: PresentationSnapshot,
+pub struct ComputerSidebar {
+    pub server_id: String,
+    pub snapshot: PresentationSnapshot,
 }
 
 /// The list of these computers, this one first. `settings` are this computer's, and
 /// `client_storage` is the app's file that says what the user hid in Ghostex Classic.
-pub(crate) fn list_from_sidebars(
+pub fn list_from_sidebars(
     document: &FlowDocument,
     sidebars: Vec<ComputerSidebar>,
     settings: &Value,
@@ -51,9 +51,13 @@ pub(crate) fn list_from_sidebars(
     flow_list(
         core.presentation(),
         &list_inputs,
-        views.iter().map(|(machine, model)| (machine, model.view())),
+        views
+            .iter()
+            .map(|(machine, model)| (machine, model.view(), None)),
         document,
         &Default::default(),
+        // The lanes of 14.2.0 and older hold every copy of a repository.
+        FlowCopies::Together,
         now_ms,
     )
 }

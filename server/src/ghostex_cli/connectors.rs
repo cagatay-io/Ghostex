@@ -24,7 +24,7 @@ fn connectors_off_message() -> String {
 }
 
 /// `Ok` while Connectors is on; otherwise how to turn it on.
-pub(super) fn require_connectors() -> CliResult<()> {
+pub fn require_connectors() -> CliResult<()> {
     if connectors_enabled() {
         return Ok(());
     }
@@ -37,7 +37,7 @@ pub(super) fn require_connectors() -> CliResult<()> {
 /// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
 /// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
 /// start.
-pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
+pub fn connectors_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let subcommand = parsed.rest.first().map(String::as_str).unwrap_or("status");
@@ -304,15 +304,10 @@ fn cli_command(
     }
 }
 
-/// The `connectors` lines of `ghostex --help`, so an agent asked to set up a connector finds
+/// The `connectors` lines of the CLI catalog, so an agent asked to set up a connector finds
 /// every verb from `ghostex connectors help`.
 fn print_help() {
-    let lines: Vec<String> = super::usage::usage()
-        .lines()
-        .filter(|line| line.trim_start().starts_with("connectors"))
-        .map(str::to_string)
-        .collect();
-    println!("{}", lines.join("\n"));
+    println!("{}", super::usage::connectors_help_rows().join("\n"));
     println!(
         "\nFor workspace commands, --workspace name|id selects a workspace. The default is the chat’s own workspace or Personal outside a chat. Executor setup applies to every workspace on the selected computer. See ghostex connectors guide for details."
     );
