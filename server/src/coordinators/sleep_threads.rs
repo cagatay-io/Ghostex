@@ -100,16 +100,17 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
             .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
         {
             let questions = thread.get("pendingQuestionCount").and_then(Value::as_u64);
-            // Of the sleeping rows only a coordinator's still counts what waits on the user.
+            // Of the sleeping rows only a coordinator's still counts what waits on the user, and any
+            // still shows what only the user may allow.
             if ghostex_gx_protocol::session_has_question(
                 questions.unwrap_or(0),
                 flag(thread, "awaitingAnswer"),
-            ) {
+            ) || flag(thread, "awaitingApproval")
+            {
                 return true;
             }
             if text(thread, "lifecycleState") == Some("running")
                 && (text(thread, "activity") == Some("working")
-                    || flag(thread, "awaitingApproval")
                     || present(thread, "backgroundWorkDetectedAt")
                     || active(text(thread, "coordinatorThreadState")))
             {

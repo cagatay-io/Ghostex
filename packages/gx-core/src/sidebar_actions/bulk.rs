@@ -475,13 +475,13 @@ pub(crate) fn has_busy_threads(
             .server_sessions()
             .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
         {
-            // Of the sleeping rows only a coordinator's still counts what waits on the user.
-            if thread.has_question() {
+            // Of the sleeping rows only a coordinator's still counts what waits on the user, and any
+            // still shows what only the user may allow.
+            if thread.has_question() || thread.awaiting_approval {
                 return true;
             }
             if thread.lifecycle_state == LifecycleState::Running
                 && (thread.activity == SessionActivity::Working
-                    || thread.awaiting_approval
                     || thread.background_work_detected_at.is_some()
                     || active(thread.coordinator_thread_state.as_deref()))
             {

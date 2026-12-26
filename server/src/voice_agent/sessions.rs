@@ -70,7 +70,8 @@ pub(super) struct Waiting {
 }
 
 /// What waits on the user in a session, counted as its pink dot counts it
-/// (`pendingQuestionCount`): while it sleeps, only a coordinator's, and what only the user may allow.
+/// (`pendingQuestionCount`): while it sleeps, only a coordinator's. What only the user may allow has
+/// the red shield (`awaitingApproval`) instead, asleep too.
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -343,6 +344,7 @@ fn agent_label(agent: &str) -> String {
         ("claude", "Claude"),
         ("codex", "Codex"),
         ("opencode", "OpenCode"),
+        ("neon-hub", "Neon Hub"),
         ("cursor", "Cursor"),
         ("grok", "Grok"),
         ("copilot", "Copilot"),
@@ -493,11 +495,12 @@ pub(super) fn session_info(
         },
     };
     let shown = Shown {
-        state: crate::session_approval::session_awaits_approval(session, now)
+        state: crate::session_approval::session_asks_permission(session, now)
             .then_some(VoiceState::WaitingOnApproval),
         attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
         question_card: crate::session_approval::session_awaits_answer(session)
+            && !crate::session_approval::session_holds_permission_card(session)
             && !crate::model_switch_question::writes_summary(session),
     };
     let waiting = match shown.attention {
