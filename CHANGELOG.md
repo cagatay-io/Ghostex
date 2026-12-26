@@ -37,6 +37,7 @@
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
 - **New session, New pane and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
+- **A middle click closes any tab.** In Ghostex Flow it did nothing on the tabs of a pane, and elsewhere it skipped pinned tabs. Now it closes the tab you click, as its own close button or menu does, also when the tab is too narrow to show one.
 - **New pane has a menu in Ghostex Flow.** The arrow at its end opens Files, Changes, VS Code or another view of your project in one click. A click on New pane itself still opens an empty pane.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Every pane in Ghostex Flow has three dots.** They also show a web page's History. To move a pane or join it as a tab, drag it by its bar. A right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
@@ -129,6 +130,7 @@
 - **The voice agent says what is.** When an agent only rings, it looks what for before it says “waiting for your approval”, and otherwise says the session needs a look. A session that needs a sign-in, whose agent exited or that is at its usage limit is no longer called waiting for your approval or on a question. A chat stopped with a red dot, by an error or a restart for example, is no longer called idle or only sleeping, and asked about it the agent says why.
 - **Cards you marked read leave the pink dot**, on the computer and the phone, as questions and to-dos already did. The bell's alert of a thread's question is then read too; a new question rings again.
 - **Close Inactive and Sleep Inactive leave a coordinator alone** while one of its threads, or a subworker of one, works, shows that it waits on you or shows a background shell, or a sleeping coordinator under it has something open for you. They also leave any chat stopped with a red dot alone, such as one that waits for Continue, and a stopped thread's coordinator with it. A coordinator's Sleep Inactive Threads follows the same rule, and the project's two commands are grey when they would take nothing.
+- **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 
 ## 14.2.0 - 2026-12-25
 
