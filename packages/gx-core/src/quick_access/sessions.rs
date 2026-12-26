@@ -582,8 +582,8 @@ pub(crate) fn visible_items<'a>(
     items
 }
 
-/// `sessionProjectOptions`: the page answer's projects plus the live groups', by name. Projects
-/// that share a name also say which connected computer they are on.
+/// `sessionProjectOptions`: the page answer's projects plus the live groups', by name. A project
+/// on a connected computer also says which one, as its chats' rows do; the host sends plain names.
 pub(crate) fn project_options(
     state: &SessionsTabState,
     data: &QuickAccessData,
@@ -608,15 +608,10 @@ pub(crate) fn project_options(
             }
         }
     }
-    let mut names: BTreeMap<String, usize> = BTreeMap::new();
-    for option in &options {
-        *names.entry(js_trim(&option.name).to_string()).or_default() += 1;
-    }
     for option in &mut options {
-        let name = js_trim(&option.name);
-        if names.get(name).is_some_and(|count| *count > 1) {
-            let computer = data.machine_name(&project_machine_id(&option.project_id));
-            option.name = with_computer(name, computer);
+        let computer = data.machine_name(&project_machine_id(&option.project_id));
+        if !computer.is_empty() {
+            option.name = with_computer(js_trim(&option.name), computer);
         }
     }
     options.sort_by(|left, right| {
