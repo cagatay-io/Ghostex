@@ -203,7 +203,7 @@ impl GhostexGpuiApp {
     }
 
     /// Closes the onboarding window.
-    fn close_gpui_onboarding_window(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn close_gpui_onboarding_window(&mut self, cx: &mut gpui::Context<Self>) {
         crate::app::onboarding_wrap_up::forget_onboarding_hidden_for_settings();
         self.close_native_app_modal_from_bridge(cx);
     }

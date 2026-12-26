@@ -12,7 +12,6 @@ use super::faces::{BigFace, Face};
 use super::name_and_face::NameAndFace;
 use super::projects::in_home;
 use crate::GhostexGpuiApp;
-use crate::app::model::GpuiAppModalKind;
 use crate::app::window::new_project_folder;
 use crate::app::window::onboarding::{AirFace, FirstProject};
 
@@ -80,7 +79,7 @@ impl GhostexGpuiApp {
             made,
             Some(first.request),
             |app, result, cx| match result {
-                Ok(()) => app.release_native_app_modal_window(GpuiAppModalKind::Onboarding, cx),
+                Ok(()) => app.close_gpui_onboarding_window(cx),
                 Err(error) => {
                     app.update_gpui_onboarding(cx, |view, cx| {
                         view.first_project_refused(error, cx)

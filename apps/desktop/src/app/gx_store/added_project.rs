@@ -187,6 +187,10 @@ impl GhostexGpuiApp {
         let parent = selected.and_then(|project| {
             let loaded = store.core.presentation().loaded(&machine)?;
             let row = loaded.project(&project.project_id)?;
+            // Ghostex's own are in its state folder and the home folder: no place for projects.
+            if row.is_no_project || row.is_home || row.is_help_home {
+                return None;
+            }
             // A worktree's folder sits under its checkout's worktrees folder; its checkout's does not.
             let row = row
                 .worktree
