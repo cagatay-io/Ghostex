@@ -64,15 +64,19 @@ pub fn match_key(entry: &PendingSend) -> String {
 /// echo compared by its whole text never matched: a coordinator started on a request showed that
 /// request twice, the second with a spinner, until its queue row had been gone for 30 seconds.
 fn echo_words(entry: &PendingSend) -> Cow<'_, str> {
-    let typed_here = entry.queued_prompt_id.is_none() && entry.startup_delivery.is_none();
     match crate::transcript::internal_wake::read(&entry.text) {
-        crate::transcript::ghostex_words::Words::Mixed(kept)
-            if !(typed_here && crate::transcript::ghostex_words::is_the_users(&entry.text)) =>
-        {
+        crate::transcript::ghostex_words::Words::Mixed(kept) if !quotes_ghostex(entry) => {
             Cow::Owned(kept)
         }
         _ => Cow::Borrowed(&entry.text),
     }
+}
+
+/// Whether the user typed `entry` here in words that are also Ghostex's.
+fn quotes_ghostex(entry: &PendingSend) -> bool {
+    entry.queued_prompt_id.is_none()
+        && entry.startup_delivery.is_none()
+        && crate::transcript::ghostex_words::is_the_users(&entry.text)
 }
 
 pub(crate) fn message_is_after_pending_timestamp(
@@ -728,7 +732,7 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 message_number: None,
                 message_ref: None,
                 held_notes: None,
-                user_wrote,
+                user_wrote: quotes_ghostex(entry),
                 compaction: None,
             };
             let command = entry
