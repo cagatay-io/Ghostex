@@ -129,7 +129,7 @@ impl GpuiOnboardingWindow {
             self.enter_sign_in(cx);
             cx.notify();
         } else {
-            self.go(Screen::Integrations, cx);
+            self.go(self.after_agents(), cx);
         }
     }
 
@@ -253,6 +253,9 @@ impl GpuiOnboardingWindow {
         {
             self.sign_in.auto_started = true;
             self.start_sign_in(cx);
+        }
+        if self.sign_in.signed_in == Some(true) {
+            self.air_signed_in(cx);
         }
         cx.notify();
     }
@@ -598,7 +601,16 @@ impl GpuiOnboardingWindow {
                 )
                 .mt(px(6.0)),
             )
-            .child(div().mt(px(28.0)).w_full().child(panel))
+            .child(
+                div()
+                    .mt(px(28.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(panel)
+                    .children(self.air_sign_in_rows()),
+            )
             .into_any_element();
         let back = ui::back_button(
             &p,

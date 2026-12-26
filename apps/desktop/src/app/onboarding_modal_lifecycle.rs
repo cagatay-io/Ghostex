@@ -66,6 +66,17 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// Gx Air's first start (window/onboarding/air.rs), in setup's window.
+    pub(crate) fn open_gx_air_first_start(&mut self, cx: &mut gpui::Context<Self>) {
+        self.show_gpui_onboarding(
+            None,
+            false,
+            false,
+            Some(crate::app::gx_air::draw_first_start_face),
+            cx,
+        );
+    }
+
     /// Opens the onboarding for the `onboarding` modal's open message (`firstRun` marks the
     /// automatic first-run open).
     pub(crate) fn open_gpui_onboarding_modal(
@@ -84,6 +95,17 @@ impl GhostexGpuiApp {
         } else {
             None
         };
+        self.show_gpui_onboarding(resume, first_run, has_projects, None, cx);
+    }
+
+    fn show_gpui_onboarding(
+        &mut self,
+        resume: Option<SetupProgress>,
+        first_run: bool,
+        has_projects: bool,
+        air: Option<crate::app::window::onboarding::DrawAirFace>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let config = OnboardingConfig {
             resume,
             save_progress: first_run.then_some(save_setup_progress),
@@ -99,6 +121,7 @@ impl GhostexGpuiApp {
                 .iter()
                 .map(|(action, _)| crate::app::hotkeys::gpui_configured_hotkey_label(action))
                 .collect(),
+            air,
         };
         let host: OnboardingHost = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_gpui_onboarding_command(command, cx);
@@ -303,6 +326,22 @@ impl GhostexGpuiApp {
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 self.gx_store_open_shown_command_terminal(None, command_id, None, cx);
             }
+            OnboardingCommand::MakeFirstProject(first) => {
+                self.gx_air_make_first_project(first, cx);
+            }
+            OnboardingCommand::ConnectComputer => {
+                self.close_gpui_onboarding_window(cx);
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({
+                        "type": "open",
+                        "modal": "remoteSetup",
+                        "device": "computer",
+                    }),
+                    cx,
+                );
+            }
+            // Gx Air has its own + for a project.
+            OnboardingCommand::Leave if self.gx_air_on() => self.close_gpui_onboarding_window(cx),
             OnboardingCommand::Leave => {
                 self.close_gpui_onboarding_window(cx);
                 self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);
