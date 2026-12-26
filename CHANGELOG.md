@@ -37,6 +37,7 @@
 - **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
+- **The dots after your Spaces always fit.** With large text or a narrow sidebar they ran off the edge. Now the icons get a little narrower, and if that is not enough, Other and the star move into the dots' menu.
 - **New session, New pane and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
 - **A middle click closes any tab.** In Ghostex Flow it did nothing on the tabs of a pane, and elsewhere it skipped pinned tabs. Now it closes the tab you click, as its own close button or menu does, also when the tab is too narrow to show one.
 - **New pane has a menu in Ghostex Flow.** The arrow at its end opens Files, Changes, VS Code or another view of your project in one click. A click on New pane itself still opens an empty pane.
