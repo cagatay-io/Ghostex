@@ -4,8 +4,8 @@
 //! computer, that Settings > Coordinators, `start-thread`, `agents create --computer` and the
 //! computer being started on all read.
 //!
-//! CDXC:FreeComputers 2026-12-23 DECISION:
-//! User, answering "Knowing which computers are free for agents": a rule per computer (Always, Only when I'm away, Never) replaces the on/off switch under Where threads run; away after 15 minutes without input; on a computer in use only light work ("Reading and writing, no builds or tests. The agent judges what is light"); agents pick the computer themselves among the free ones and say where the work ran; when the user comes back, running work keeps going at low priority and new work stops. Never also covers coordinators' threads. One exception stays: installing an official Ghostex release on a computer set to Never when the user asks for all their computers. The user's own rules (m7-arch Always, the Macs Only when I'm away, M7-Desktop Never, 4 GB and 20 GB kept free) are theirs, not defaults.
+//! CDXC:FreeComputers 2026-12-26 DECISION:
+//! User, answering "Knowing which computers are free for agents": a rule per computer (Always, Only when I'm away, Never) replaces the on/off switch under Where threads run; away after 15 minutes without input (2 after a quick touch since 2026-12-26, presence.rs); on a computer in use only light work ("Reading and writing, no builds or tests. The agent judges what is light"); agents pick the computer themselves among the free ones and say where the work ran; when the user comes back, running work keeps going at low priority and new work stops. Never also covers coordinators' threads. One exception stays: installing an official Ghostex release on a computer set to Never when the user asks for all their computers. The user's own rules (m7-arch Always, the Macs Only when I'm away, M7-Desktop Never, 4 GB and 20 GB kept free) are theirs, not defaults.
 //! CDXC:FreeComputers 2026-12-23 WHY:
 //! Defaults for a computer nobody chose a rule for: the computer the coordinator runs on is Always (people work beside their agents there, as before), every other computer is Only when I'm away. A computer whose Ghostex is too old to say whether it is in use, and that has no rule of its own, starts work when named, as it did before; it is never picked by itself.
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (the page's rows), server/src/coordinators/settings.rs (reads and saves it).
@@ -32,7 +32,7 @@ pub(crate) const SETUP_KEYS: [&str; 5] = [
 const GB: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rule {
+pub enum Rule {
     Always,
     WhenAway,
     Never,
@@ -47,7 +47,7 @@ impl Rule {
         }
     }
 
-    pub(crate) fn from_word(word: &str) -> Option<Self> {
+    pub fn from_word(word: &str) -> Option<Self> {
         Some(match word {
             "always" => Rule::Always,
             "away" => Rule::WhenAway,
@@ -56,7 +56,7 @@ impl Rule {
         })
     }
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Rule::Always => "Always",
             Rule::WhenAway => "Only when I'm away",

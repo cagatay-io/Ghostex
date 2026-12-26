@@ -17,8 +17,8 @@
 //! CDXC:ContextMenus 2026-11-20 DECISION:
 //! User: the project right-click menu is "way too long" (17 rows on main), then picked layout A
 //! (Q4313) on the drawn proposals, with "New Browser Tab" named "New Tab" and "Rename" named
-//! "Rename Project". The project menu follows the session menu's rules from this same list: a tile
-//! row (Rename Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
+//! "Edit Project". The project menu follows the session menu's rules from this same list: a tile
+//! row (Edit Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
 //! Move to Workspace), Hide, one More › with everything else (Advanced › Autopilot became More ›
 //! Autopilot), then Close Inactive and Close Project. On 2026-11-29 the user took New Tab out of
 //! the project's menus ("take away new tab pls from the options for project, no need for it",
@@ -31,6 +31,7 @@
 //! (the sidebar's project menu fills `project_menu_layout`), apps/mobile/app/src/screens/
 //! sessions-screen/sidebar-menus.ts `buildProjectMenu` (the phone's).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use serde_json::{json, Map, Value};
 
 use super::item::MenuItem;
@@ -158,7 +159,7 @@ const fn host(id: &'static str) -> SessionMenuEntry {
 pub const ENTRIES: &[SessionMenuEntry] = &[
     // Shared by every spot.
     keyed(row("rename", "Rename", "pencil"), "renameActiveSession"),
-    row("coordinator", "Coordinator", "coordinator-crown-points"),
+    row("coordinator", "Coordinator", COORDINATOR_ICON),
     toggle(
         "markThreadDone",
         "Mark Thread Done",
@@ -185,7 +186,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("export", "Export", "file-export"),
     row("linkTo", "Link to", "link"),
     row("branches", "Branches", "git-branch"),
-    row("makeCoordinator", "Make Coordinator", "users-group"),
+    row("makeCoordinator", "Make Coordinator", COORDINATOR_ICON),
     row("postponeBy", "Postpone By", "clock"),
     keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
     // A spot's own.
@@ -221,8 +222,10 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("cleanUpWorktree", "Clean Up Worktree", "archive"),
     row("keepWorktree", "Keep Worktree", "x"),
     row("claudeAi", "claude.ai", "external-link"),
-    // A chat in No project (session.rs `move_to_project_item`, Q5262 B).
-    row("moveToProject", "Move to project", "folders"),
+    // A chat in No project (session.rs `move_to_project_item`, Q5262 B); the desktop has it in More
+    // for a chat of a project (`moveToOtherProject`).
+    row("moveToProject", "Move to Project", "folders"),
+    row("moveToOtherProject", "Move to Project", "folders"),
     row(
         "moveToGroup",
         "Move to Group",
@@ -254,7 +257,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     danger(row("killSession", "Kill Session", "x")),
     // The project menu's (`project_menu_layout`). New Terminal, Copy, More and Full Reload are the
     // session menu's rows above, under the same names.
-    row("renameProject", "Rename Project", "pencil"),
+    row("renameProject", "Edit Project", "pencil"),
     row("addWorktree", "Add Worktree", "git-branch"),
     row("copyPath", "Copy Path", "copy"),
     row("copyRemoteUrl", "Copy Remote URL", "link"),
@@ -358,6 +361,14 @@ struct SpotRows {
 /// the Clean up / Keep popup, and "the same two entries (Clean up worktree, Keep worktree) are
 /// added to the row's right-click menu while the offer stands". They lead the sidebar's and the
 /// phone row's own rows and are empty while gxserver makes no offer for the row.
+///
+/// CDXC:ContextMenus 2026-12-25 DECISION:
+/// User, of Move to Project, Show under project and Its own line: "i just want to hide it more (move
+/// it somehow to be under more or something)" and "I feel there's too many options now". Picked:
+/// "Only Move to project, inside More" (Q2823) and, for a chat in No project, whose way into a
+/// project it is, "Keep the row in the main menu, but ask once" (Q2824). Showing a chat under
+/// another project or on its own line is left to dragging (sidebar_drag/session_place.rs), and the
+/// row is spelled like the others: "make capitiilization match for all the options pls".
 fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
     match spot {
         SessionMenuSpot::Sidebar => SpotRows {
@@ -372,7 +383,12 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "box",
                 "claudeAi",
             ],
-            more: &["moveToGroup", "sleepBelow", "closeBelow"],
+            more: &[
+                "moveToGroup",
+                "moveToOtherProject",
+                "sleepBelow",
+                "closeBelow",
+            ],
         },
         SessionMenuSpot::ChatBox => SpotRows {
             tiles: &["filesLinks", "sideChat"],
@@ -544,7 +560,7 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
 /// Organise ›, Hide, More ›, then the two Close rows. The phone has no Add Worktree or
-/// Hide of its own, has Rename Project as a plain row, and adds its own rows to More. Its Close Project parks the project
+/// Hide of its own, has Edit Project as a plain row, and adds its own rows to More. Its Close Project parks the project
 /// in Recent Projects as the desktop's does, so it takes the same last place.
 ///
 /// CDXC:ContextMenus 2026-12-06 DECISION:
@@ -852,7 +868,7 @@ mod project_layout_tests {
         assert_eq!(
             filled(ProjectMenuSpot::Sidebar, &every),
             [
-                "[Rename Project, Add Worktree, New Terminal]",
+                "[Edit Project, Add Worktree, New Terminal]",
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
@@ -900,7 +916,7 @@ mod project_layout_tests {
             filled(ProjectMenuSpot::Phone, &every),
             [
                 "Actions…",
-                "Rename Project",
+                "Edit Project",
                 "Copy Path",
                 "Folders",
                 "Project Group",

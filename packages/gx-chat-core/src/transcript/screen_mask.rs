@@ -120,6 +120,9 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         loading_earlier,
         final_ids,
         answered_pages,
+        page_answered_at,
+        page_sent_at,
+        page_answer,
         answers_below,
         withdrawn_pages,
         page_open_questions,
@@ -155,7 +158,6 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         pending_attachments,
         incoming_draft,
         saved_draft_pill,
-        compact_hint,
         compact_before_send,
         clear_armed,
         native_switch,
@@ -169,6 +171,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         side_chat,
         ghostex_skills,
         question_card,
+        safety_stop,
         async_questions,
         question_forms,
         resource_modal,
@@ -308,6 +311,9 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         session_agent_id,
         final_ids,
         answered_pages,
+        page_answered_at,
+        page_sent_at,
+        page_answer,
         answers_below,
         page_open_questions,
         later_questions,
@@ -436,7 +442,6 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     part(kept, "suggestions", &[], suggestions, &mut twins);
     part(kept, "savedDraftPill", &[], saved_draft_pill, &mut twins);
-    part(kept, "compactHint", &[], compact_hint, &mut twins);
     part(
         kept,
         "compactBeforeSend",
@@ -471,6 +476,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     part(kept, "ghostexSkills", &["name"], ghostex_skills, &mut twins);
     part(kept, "questionCard", &["drafts"], question_card, &mut twins);
+    part(kept, "safetyStop", &[], safety_stop, &mut twins);
     part(
         kept,
         "asyncQuestions",

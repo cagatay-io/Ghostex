@@ -411,7 +411,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Settings > Agents' Default model pickers, which only project the model picker for the
         // agent and pick the caller sends (server/agent_default_model_menu.rs).
         "/api/agentDefaultModelMenu" => remote_allowed(path),
-        // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
+        // The Boost pill's prompt editor on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),
         // CDXC:GhostexDocs 2026-12-18 WHY: the public docs' page list, search and text (docs_site/mod.rs); a desktop or phone connected to this computer reads them like the desktop does.
@@ -482,9 +482,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         | "/api/createWorkspaceTerminal"
         | "/api/createAgentSession"
+        // Ask an agent in Add Project (project_chat/), on the computer picked there: it takes the
+        // user's words and starts an ordinary chat.
+        | crate::project_chat::START_PROJECT_CHAT_ENDPOINT
         | "/api/relocateProject"
         // Move to project takes a chat out of No project (no_project/move_chat.rs): project and session ids and the target project's id.
         | "/api/moveSessionToProject"
+        | "/api/checkProjectMove"
         | "/api/forkSession"
         // Bring back a fork's new turns to its parent conversation (Q5394).
         | "/api/bringBackFork"
@@ -815,6 +819,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:LivePages 2026-12-21 WHY: remote-allowed like importVisualPageAnswers: Withdraw page, Undo withdraw, and Ask for changes act on the Live page hosted by this gxserver for owner devices (desktop, web, paired phone). Security gate refuses non-owner callers (`visual_page_user_action_refusal`).
         | "/api/withdrawVisualPage"
         | "/api/undoWithdrawVisualPage"
+        | "/api/takeBackVisualPageAnswers"
         | "/api/requestVisualPageChanges"
         | "/api/saveSessionChatImage"
         | "/api/saveSessionChatAttachment"
@@ -898,6 +903,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeProject"
         // Like updateProject: a sidebar showing another computer's projects renames one there, and `ghostex rename-project --computer` relays it. Display name only; the caller names a project, never a folder.
         | "/api/renameProject"
+        // The same for the project's icon. Looking for its logo reads only the project's own folder.
+        | "/api/setProjectIcon"
+        | "/api/findProjectIcon"
         // A project's extra folders from a sidebar or phone showing that computer: take one out or
         // make one the main folder. Both only reorder the project's own list; adding a folder
         // names a new path for agents, so it stays with the computer's own clients.
@@ -1197,6 +1205,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // What this computer's chats work on, for Hey Ghostex on the user's other computers.
+        "/api/heyGhostexAbout" => remote_allowed(path),
         // Hey Ghostex's check of the name, its pick of the chat and what it keeps of a request, for
         // the app on this computer, whose microphone listens (voice_agent/hey_ghostex.rs).
         "/api/heyGhostexCheck" | "/api/heyGhostexPick" | "/api/noteDictationRequest" => {
@@ -1251,9 +1261,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The user's numbered messages, read by the `ghostex message` an agent runs on this
         // computer (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => full_local(path),
-        // Search of every chat's messages, read by `ghostex sessions search` on this computer
-        // (chat_search/); snippets carry chat words, so other computers do not reach it yet.
-        crate::chat_search::SEARCH_ENDPOINT => full_local(path),
+        // The one search (Cmd+K) of the user's devices: what was said in every chat, a few messages
+        // around a result, and the names of closed chats, Live pages and automations (chat_search/,
+        // search_names.rs). The same words and titles `/api/listPreviousSessions` with `chatSearch`
+        // and a chat's own transcript already give them.
+        crate::chat_search::SEARCH_ENDPOINT
+        | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::search_names::SEARCH_NAMES_ENDPOINT => remote_allowed(path),
         // One question by its tag, read by the `ghostex question show` an agent runs on this
         // computer (chat_item_quotes/).
         crate::chat_item_quotes::CHAT_QUESTIONS_ENDPOINT => full_local(path),
@@ -1285,6 +1299,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/createSecretRequest"
         | "/api/waitSecretRequest"
         | "/api/cancelSecretRequest"
+        | "/api/listSavedSecrets"
+        | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"
@@ -1354,6 +1370,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/waitConnectorAgentTools"
         | "/api/readConnectorRules"
         | "/api/setConnectorRule"
+        | "/api/setConnectorAppRule"
         | "/api/signInConnectorCli"
         | "/api/cancelConnectorCliSignIn"
         | "/api/signOutConnectorCli"
@@ -1617,6 +1634,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:RemoteMachines 2026-11-03 WHY: the desktop app registers the computers it is connected to (and, through its tunnel, how a connected computer reaches this one back); it carries a loopback address and that computer's token, so only this computer's own clients and the tunnel may call these.
         crate::connected_computers::pairs::ENDPOINT
         | crate::connected_computers::mesh::ENDPOINT
+        | crate::connected_computers::mesh::REQUESTS_ENDPOINT
+        | crate::connected_computers::mesh::PHONES_ENDPOINT
         | "/api/registerConnectedComputer"
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"

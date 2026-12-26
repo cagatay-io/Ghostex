@@ -4,8 +4,12 @@ use gpui_component::h_flex;
 
 use super::place::WebPlace;
 use super::view::HERMES_WEB_URL;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::prelude::*;
 
 /// The one-use sign-in link `hermes webapp --no-open` prints, when `text` is exactly one: the local
 /// gateway's own address (`HERMES_WEB_URL`, so no other host or port), its launch path and a
@@ -37,8 +41,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Hermes.view_id());
-        let Some(entry) = self.project_workarea_runtime_cef_surfaces.get(&slot) else {
+        let Some(entry) = self.web_place_page(WebPlace::Hermes) else {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Hermes Web is still opening",

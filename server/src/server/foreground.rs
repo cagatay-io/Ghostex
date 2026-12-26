@@ -392,6 +392,10 @@ pub async fn run_gxserver_foreground(
         version,
         zmx_title_observers: Arc::new(Mutex::new(HashMap::new())),
     });
+    // Before anything reads a Live page's owner: a moved chat's pages name it by its old ref.
+    if let Ok(db) = open_gxserver_database(&paths) {
+        crate::no_project::moved_refs::load_at_start(&db, &metadata.server_id);
+    }
     crate::audit::install_notifier(state.clone());
     // Canvas boards become drawings before the Community Canvas extension is removed
     // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.
@@ -458,7 +462,14 @@ pub async fn run_gxserver_foreground(
     };
     // Restore saved Agent access vetoes before accepting any requests.
     crate::connected_computers::pairs::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::use_helpers(state.tailcat_runtime.clone());
     crate::connected_computers::mesh::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::use_phones(crate::remote_access::mesh_phones::Tools {
+        paths: state.paths.clone(),
+        tailcat: state.tailcat_runtime.clone(),
+        tokens: state.device_api_tokens.clone(),
+        security: state.security.clone(),
+    });
     let loopback_v6_listener = match bind_loopback_ipv6_twin(address).await {
         Some(Ok(listener)) => Some(listener),
         Some(Err(error)) => {
@@ -563,6 +574,8 @@ pub async fn run_gxserver_foreground(
     if let Ok(db) = open_gxserver_database(&paths) {
         crate::project_git_remote::seed_project_git_remote_cache_from_db(&db);
     }
+    // Which project is which depends on those origins, and no chat may start before it.
+    crate::flow_lanes::keep_spaces_at_startup(&paths, &metadata.server_id);
     // Every coordinator's old setup moves into the shared one before any request can read it
     // (coordinators/settings.rs `migrate_shared_setup`, its only caller).
     if let Err(error) = open_gxserver_database(&paths)
@@ -576,6 +589,30 @@ pub async fn run_gxserver_foreground(
         let _ = logger.log(GxserverLogInput {
             level: crate::logging::LogLevel::Warn,
             event: "coordinatorSetupMigrationFailed".to_string(),
+            server_id: Some(metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: Some(error),
+            details: None,
+        });
+    }
+    // Manual session order starts from the order the list showed, before anything reads the rows
+    // (session_order_start.rs).
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            crate::session_order_start::number_sessions_at_startup(
+                &paths,
+                &db,
+                metadata.server_id.as_str(),
+            )
+            .map_err(|error| error.message)
+        })
+    {
+        let _ = logger.log(GxserverLogInput {
+            level: crate::logging::LogLevel::Warn,
+            event: "manualSessionOrderStartFailed".to_string(),
             server_id: Some(metadata.server_id.clone()),
             request_id: None,
             client: None,
@@ -683,6 +720,8 @@ pub async fn run_gxserver_foreground(
     crate::session_needs_you::resume_approvals(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
+    // Chats on their way to a project when gxserver stopped (no_project/after_turn.rs).
+    crate::no_project::resume_moves(state.clone());
     /*
     CDXC:SessionChat 2026-08-21:
     The queue scheduler is built HERE rather than beside the other runtimes
@@ -890,7 +929,6 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::remove_unused_session_hosts();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
-            crate::flow_agent::start_with_gxserver(&deferred_state);
             let lanes_state = deferred_state.clone();
             tokio::task::spawn_blocking(move || {
                 crate::flow_lanes::drop_gone_chats(&lanes_state);

@@ -85,6 +85,7 @@ impl GhostexGpuiApp {
                 chat.update(cx, |chat, cx| chat.set_under_workarea_header(under, cx));
             }
         }
+        self.sync_gx_air_chats(cx);
         self.sync_session_details_chats(cx);
         let top_inset = if floating {
             self.floating_chat_lights_band()
@@ -128,7 +129,7 @@ impl GhostexGpuiApp {
             .bg(if lights_band {
                 self.workarea_header_surface_color()
             } else {
-                workspace_nested_background()
+                self.pane_fill(workspace_nested_background())
             });
         let root = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
@@ -169,7 +170,11 @@ impl GhostexGpuiApp {
             command_pane_content_height(window),
             self.command_pane.height_ratio,
             self.command_pane_side,
-            command_pane_workspace_width(window, self.sidebar_extent_at_rest()),
+            command_pane_workspace_width(
+                window,
+                self.sidebar_extent_at_rest(),
+                self.sidebar_rail_width(),
+            ),
             self.command_pane.width_ratio,
         );
         RailFacingEdges {
@@ -406,7 +411,7 @@ impl GhostexGpuiApp {
                     header_reach,
                 )
             })
-            .bg(glass_clear(workspace_terminal_placeholder_color()))
+            .bg(self.pane_fill(workspace_terminal_placeholder_color()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {

@@ -3,9 +3,14 @@
 //! CDXC:AgentLauncher 2026-12-21 WHY:
 //! The library (what it lists, file reads and saves, skill modes, adds and fixes) is gxserver's (server/src/agents_hub/), so the phone and the web build show and change the same thing; the app only passes the Hub's calls to gxserver on the background executor and hands the answers back. Agent Sync still runs in-process through the shared ghostex-agent-sync crate, the code `ghostex agent-sync` runs.
 //! SEE-ALSO: apps/desktop/src/app/window/agents_hub/ (the window), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/delayed_send/app_modal_sidebar_command/agents_hub.rs (the React bridge arms, dead since the React Hub was deleted).
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::sync::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::settings_backdrop::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::agents_hub::*;
+use crate::prelude::*;
 
 /// Which Hub a command came from and its answers go to: its own window, or the rail's takeover
 /// drawn in the main window's sessions column (claude_web/place.rs `TakeoverPage::AgentsHub`).
@@ -325,8 +330,7 @@ impl GhostexGpuiApp {
 
     /// The active project's folder on this computer, when there is one.
     fn agents_hub_project_path(&self) -> Option<String> {
-        self.latest_sidebar_project_snapshot
-            .as_ref()
+        self.view_project_snapshot()
             .filter(|snapshot| !snapshot.is_quick_projectless)
             .and_then(|snapshot| snapshot.in_memory_project_path.clone())
             .filter(|path| path.is_dir())

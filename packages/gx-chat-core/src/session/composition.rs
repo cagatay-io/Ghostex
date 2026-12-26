@@ -191,6 +191,10 @@ pub struct ComposeKey {
     pub agent_restarted_at: Vec<i64>,
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
     pub compaction: crate::transcript::compaction::CompactionSwitches,
+    /// The model the chat runs, which decides the way back on its last model change.
+    pub running_model: Option<String>,
+    /// That model is less than a coordinator needs, which its last model change says.
+    pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -282,6 +286,10 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
         compaction: crate::transcript::compaction::for_rows(state),
+        running_model: crate::transcript::model_change::running_model(state),
+        below_coordinator_minimum: crate::transcript::model_change::below_coordinator_minimum(
+            state,
+        ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -341,26 +349,34 @@ pub struct TranscriptPartKey {
     pub agent_restarted_at: Vec<i64>,
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
     pub compaction: crate::transcript::compaction::CompactionSwitches,
+    /// The model the chat runs, which decides the way back on its last model change.
+    pub running_model: Option<String>,
+    /// That model is less than a coordinator needs, which its last model change says.
+    pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
 
-/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and whether its cards offer
-/// "Turn off for this chat".
+/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and the switch on its rows
+/// (`extras/autopilot_switch.rs`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct AutopilotRunsKey {
     pub actions: Vec<crate::extras::autopilot_card::AutopilotAction>,
-    pub turn_off: bool,
+    pub switch: crate::extras::autopilot_switch::Switch,
 }
 
 impl AutopilotRunsKey {
     fn of(state: &ChatState) -> Self {
         let actions = crate::extras::autopilot_card::actions(state);
         Self {
-            turn_off: !actions.is_empty()
-                && crate::extras::autopilot_card::can_turn_off_here(state),
+            // Only a chat with rows needs building again when the switch flips.
+            switch: if actions.is_empty() {
+                Default::default()
+            } else {
+                crate::extras::autopilot_switch::Switch::of(state)
+            },
             actions,
         }
     }
@@ -454,6 +470,10 @@ fn compose_after(
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
         compaction: crate::transcript::compaction::for_rows(state),
+        running_model: crate::transcript::model_change::running_model(state),
+        below_coordinator_minimum: crate::transcript::model_change::below_coordinator_minimum(
+            state,
+        ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -481,12 +501,19 @@ fn compose_after(
             && part.key.agent_restarted_at == key.agent_restarted_at
             && part.key.secret_lines == key.secret_lines
             && part.key.compaction == key.compaction
+            && part.key.running_model == key.running_model
+            && part.key.below_coordinator_minimum == key.below_coordinator_minimum
+            // A new change takes the way back from the one before it.
+            && !crate::transcript::model_change::any_change(&boundaried[*from..])
             && part.key.autopilot == key.autopilot
             && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
-            // The ready line also waits for the first rows.
-            && (key.worktree_ready.is_none() || part.len > 0)
+            // The ready line waits for the user's first message.
+            && (key.worktree_ready.is_none()
+                || previous[..part.len]
+                    .iter()
+                    .any(|row| crate::transcript::turns::opens_turn(row)))
             // An empty head drew no line, which the first rows must bring.
             && (key.forked_from.is_none() || part.len > 0)
             // The line sits by time too, so a new row older than the fork is placed by a full build.
@@ -541,10 +568,11 @@ fn compose_after(
         (None, Some((part, from))) => {
             let mut composed = previous;
             composed.truncate(part.len);
-            let mut added = crate::transcript::local_command::without_shell_echo_queue_rows(
+            let added = crate::transcript::local_command::without_shell_echo_queue_rows(
                 boundaried[from..].to_vec(),
                 &pending_messages,
             );
+            let mut added = crate::transcript::helper_stops::with_helper_stop_rows(added);
             retire_async_questions(state, &mut added);
             crate::transcript::compaction::stamp_switches(&mut added, &key.compaction);
             composed.extend(added);
@@ -561,7 +589,7 @@ fn compose_after(
             )
         }
         (None, None) => {
-            let mut transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
+            let transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
                 crate::transcript::forked_from::with_forked_from_row(
                     crate::transcript::published_pages::with_published_page_rows(
                         crate::transcript::autopilot_runs::with_autopilot_rows(
@@ -579,7 +607,7 @@ fn compose_after(
                                 &key.secret_lines,
                             ),
                             &key.autopilot.actions,
-                            key.autopilot.turn_off,
+                            key.autopilot.switch,
                         ),
                         &key.published_pages,
                     ),
@@ -587,8 +615,14 @@ fn compose_after(
                 ),
                 key.worktree_ready.as_ref(),
             );
+            let mut transcript = crate::transcript::helper_stops::with_helper_stop_rows(transcript);
             retire_async_questions(state, &mut transcript);
             crate::transcript::compaction::stamp_switches(&mut transcript, &key.compaction);
+            crate::transcript::model_change::stamp_go_back(
+                &mut transcript,
+                key.running_model.as_deref(),
+                key.below_coordinator_minimum,
+            );
             let len = transcript.len();
             let revision = state
                 .messages

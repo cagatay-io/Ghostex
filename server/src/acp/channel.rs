@@ -519,6 +519,7 @@ pub(crate) async fn answer_permission(
     decision: &str,
     option_id: Option<&str>,
     tool_use_id: Option<&str>,
+    declined_by: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     if live(project_id, session_id, "approve").is_none() {
         return Err(DomainStateError {
@@ -534,6 +535,7 @@ pub(crate) async fn answer_permission(
             "decision": decision,
             "optionId": option_id,
             "toolUseId": tool_use_id,
+            "declinedBy": declined_by,
         }),
         Duration::from_secs(15),
     )
@@ -577,6 +579,28 @@ pub(crate) async fn answer_question(
             code: "invalidState",
             message: format!("Could not answer the Native question: {other}"),
         },
+    })
+}
+
+/// Shows the open safety check card at another stage (model_switch_question/handover.rs).
+pub(crate) async fn stage_question(
+    project_id: &str,
+    session_id: &str,
+    tool_use_id: &str,
+    stage: crate::model_switch_question::Stage,
+) -> Result<(), DomainStateError> {
+    request(
+        project_id,
+        session_id,
+        "stage_question",
+        json!({ "toolUseId": tool_use_id, "stage": stage.name() }),
+        Duration::from_secs(15),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| DomainStateError {
+        code: "invalidState",
+        message: format!("Could not update the safety check card: {error}"),
     })
 }
 
@@ -1257,7 +1281,7 @@ async fn set_approval_level_locked(
             session_id,
             "mode",
             json!({ "mode": level.as_str() }),
-            // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host.rs` so slow `session/set_mode`
+            // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host/` so slow `session/set_mode`
             // answers are not prematurely dropped as `NoAnswer`.
             Duration::from_secs(35),
         )

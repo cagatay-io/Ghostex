@@ -75,7 +75,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundModelNameBoardItems", J::Bool(true)),
     ("backgroundModelGbotMemory", J::Bool(true)),
     ("backgroundModelCommitMessages", J::Bool(true)),
-    ("backgroundModelFlowLanes", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -214,6 +213,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("devServersTitlebarButtonHidden", J::Bool(false)),
     ("extensionsTitlebarButtonHidden", J::Bool(false)),
     ("gitActionsTitlebarButtonHidden", J::Bool(false)),
+    ("workTitlebarButtonHidden", J::Bool(false)),
     // CDXC:Extensions 2026-10-01 DECISION: Actions is off by default (built_in_extensions.rs).
     ("actionsHidden", J::Bool(true)),
     // CDXC:CloudBoxes 2026-11-02 DECISION: Cloud Boxes is on by default everywhere (D11, official_extensions.rs); `cloudBoxesEnabled` replaces `cloudBoxesHidden`, whose saved `true` default would have kept it off.
@@ -800,6 +800,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("dictateMicrophone", J::Str("")),
     ("dictateInsertSpacing", J::Bool(true)),
     ("heyGhostexEnabled", J::Bool(false)),
+    ("heyGhostexShortcutOn", J::Bool(false)),
+    (
+        "heyGhostexShortcut",
+        J::Str(crate::help::HEY_GHOSTEX_SHORTCUT),
+    ),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
@@ -851,9 +856,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
     ("chatQuietViewExpandLast", J::Bool(true)),
-    // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board.rs in gx-chat-core).
+    // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board/ in gx-chat-core).
     ("coordinatorBoardView", J::Str("list")),
-    // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board.rs `board_columns_body`).
+    // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board/columns.rs `board_columns_body`).
     ("coordinatorBoardCollapsedColumns", J::Str("done")),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (Q1066): the short Ghostex note goes to every agent session Ghostex starts, "on by default (with a setting to turn it off)".
     ("agentGhostexNote", J::Bool(true)),
@@ -1010,6 +1015,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow and its two rail buttons (macOS).
     ("islandsEnabled", J::Bool(false)),
+    ("gxAirEnabled", J::Bool(false)),
+    ("gxAirShowBig", J::Str("ghost")),
+    ("gxAirOpenPages", J::Str("popup")),
+    ("gxAirArchiveAfter", J::Str("3")),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),
@@ -1092,6 +1101,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("createAgentSession", J::Str("cmd+n")),
             ("createSession", J::Str("cmd+shift+t")),
             ("reopenClosedSession", J::Str("")),
+            ("openSearch", J::Str("cmd+k")),
             ("openCommandPalette", J::Str("cmd+shift+p")),
             ("openSessionSearchPalette", J::Str("cmd+p")),
             ("openProjectSearchPalette", J::Str("cmd+alt+shift+o")),

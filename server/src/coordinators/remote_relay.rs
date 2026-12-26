@@ -71,7 +71,7 @@ fn peer_watches() -> &'static Mutex<HashMap<SessionKey, PeerWatch>> {
 }
 
 /// The threads here another computer's coordinator asked about lately: the screen-wait pass reads
-/// their screens as it reads this computer's own threads (server/coordinator_runtime.rs).
+/// their screens as it reads this computer's own threads (server/coordinator_runtime/).
 pub fn watched_peer_threads() -> Vec<SessionKey> {
     let now = now_ms();
     let mut watches = peer_watches()
@@ -232,7 +232,9 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
         "card": card,
         // Its background job still runs, so its coordinator's computer does not remind it of it.
         "jobRuns": crate::presentation::session_background_work_detected_at(session).is_some()
-            || crate::session_details::native_claude_job_runs(session),
+            || crate::session_details::agent_job_runs(session),
+        // A script it started outside its agent's list, which only its words can tie to its wait.
+        "scriptRuns": state != ThreadState::Working && super::idle_wait::own_script_runs(session),
     })
 }
 

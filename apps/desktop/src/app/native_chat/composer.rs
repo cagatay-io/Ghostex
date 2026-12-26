@@ -1,5 +1,6 @@
 use super::composer_rows::{
-    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, PAD, PAD_TOP, ROW_GAP, TEXT_INSET,
+    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, EXPAND_ROOM, EXPAND_SIZE, FIELD_PAD_RIGHT, PAD,
+    PAD_TOP, ROW_GAP, SCROLLBAR_EDGE, TEXT_INSET,
 };
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
@@ -59,6 +60,7 @@ impl NativeChatView {
     /// CDXC:Drafts 2026-11-25 WHY:
     /// GitHub #754: Enter on a new coordinator's first message sent the guide line plus the typed words under the revision the typed words were already saved at, and gxserver refuses one revision saved with two texts ("Two editors changed the same draft revision"), so the message was not sent. That text goes as the draft's next revision, as the core does for text it rewrites (`composer/send.rs`).
     pub(crate) fn submit(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_send_popup(cx);
         if self.is_page_box() {
             self.submit_page_box(window, cx);
             return;
@@ -72,7 +74,9 @@ impl NativeChatView {
         };
         // One line per send, always kept (send_watch.rs).
         self.log_send(mode, interrupt);
-        if !self.composer_ready {
+        // The next message waits too while this chat's first one is on its way to another project:
+        // sent now, it would start a second move.
+        if !self.composer_ready || self.pending_target_move_in_flight {
             // A user who starts typing and presses Enter immediately in a staged new session
             // should not lose their send while the session binds and `composerInit` lands.
             let has_content = !self.draft.trim().is_empty()
@@ -408,7 +412,7 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(LABEL)
             .chat_cursor_pointer()
-            .size(px(24.0 * p.scale))
+            .size(px(EXPAND_SIZE * p.scale))
             .flex()
             .items_center()
             .justify_center()
@@ -452,6 +456,7 @@ impl NativeChatView {
             "dictate" if super::dictation::dictation_unready(cx) => "Dictate isn't ready",
             "dictate" => "Dictate",
             "attachPath" => "Attach images or files",
+            "photoOrFile" => "Photo or file",
             _ => action,
         };
         // CDXC:SessionChat 2026-09-18 SEE-ALSO: The session-note presence dot and pressed state come from the core's composer chrome (`packages/gx-chat-core/src/composer/note.rs`), ported from React's `session-chat-composer-actions.tsx` chrome.
@@ -651,7 +656,6 @@ impl NativeChatView {
         let s = p.scale;
         self.sync_composer_references(p, cx);
         self.sync_composer_code(p, cx);
-        let code_outset = self.composer_code_outset(s);
         let maximized = self.maximized_window.is_some();
         self.sync_composer_rows(p, window, cx);
         let rows = self.composer_rows;
@@ -661,21 +665,14 @@ impl NativeChatView {
         // A new coordinator's first message, waiting for Start (first_message_card.rs).
         let first_message_card = self.render_first_message_card(p, cx);
         let stack_top = super::suggestions::StackTop::default();
-        let mut footer = div()
+        let mut footer = self
+            .composer_column(p, maximized)
             .relative()
-            .w_full()
             .flex()
             .flex_col()
             .gap(px(8.0 * s))
-            .px(px(16.0 * s))
             .pt(px(8.0 * s))
             .pb(px(12.0 * s))
-            .max_w(px(768.0 * s))
-            // CDXC:SessionChat 2026-11-07 DECISION:
-            // Chat box matches transcript width (`chatComposerMatchesTranscriptWidth`, desktop only). User: "the input bar itself... is very narrow, it does not get wider with the rest". On, the chat box, its pill strip and the status line under it take the transcript column's width, the Transcript width percentage and the width the rows hold while a panel slides (render.rs), so they shrink on a narrow pane exactly as the rows do. Off keeps the fixed 768px chat box: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now".
-            .when(p.composer_matches_transcript && !maximized, |this| {
-                self.with_transcript_width(this, p)
-            })
             .when(maximized, |this| this.p_0().max_w_full().h_full().min_h_0());
         // First in the stack, right above whatever else waits on the user (working_card.rs).
         // The card, or the dock's bar that carries its line, sets its lifted spark and track again
@@ -771,13 +768,17 @@ impl NativeChatView {
             }
         }
         let has_error_banner = !maximized && !errors.is_empty();
-        // A coordinator's dock (work_cards.rs), built after errors so it knows whether an error
+        // A coordinator's dock (work_cards/), built after errors so it knows whether an error
         // banner is shown above it: with a dock the status rides on its header bar
         // (`work_dock_header`) and has no bar of its own.
         //
         // CDXC:Coordinators 2026-11-11 DECISION:
         // User, picking on the chat box bars page: "A. The status joins the dock's quiet line",
         // always on that bar while the chat has a dock; a chat with no dock keeps its own bar.
+        // A question takes the box's and the Inbox's place (below).
+        let inbox_shown = !maximized
+            && (approval_in_dock == "prompt" || self.snapshot["prompt"]["kind"] != "question");
+        self.prepare_secret_requests(inbox_shown, window, cx);
         let dock = if maximized {
             None
         } else {
@@ -802,7 +803,7 @@ impl NativeChatView {
         // The working card joins the stack under the dock (below), so it can sit between the dock
         // and the box.
         let mut working_card = working_card;
-        if let Some(requests) = self.render_secret_requests(p, window, cx) {
+        if let Some(requests) = self.render_secret_requests(p, cx) {
             waiting.push(requests);
         }
         if let Some(questions) = self.render_async_questions(p, window, cx) {
@@ -835,6 +836,13 @@ impl NativeChatView {
             }
             waiting.push(prompt.into_any_element());
         }
+        if let Some(card) = self.render_safety_stop(p, cx) {
+            let scope = card_scope("card:safety-stop", &["safetyStop"], &self.snapshot);
+            waiting.push(
+                self.selection_scope_row(&scope, card, cx)
+                    .into_any_element(),
+            );
+        }
         if let Some(note) = self.render_note(p, window, cx) {
             waiting.push(note.into_any_element());
         }
@@ -844,7 +852,7 @@ impl NativeChatView {
         if let Some(card) = self.render_compact_prompt(p, window, cx) {
             waiting.push(card);
         }
-        // Error banners sit at the top of the stack, above the coordinator's dock (work_cards.rs),
+        // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
         // which sits above the working card, so the order over the box is: transcript, errors,
         // dock, working card, interactive cards, then the box. With no dock (none, stepped aside
         // for a long message, or the Work panel docked beside the chat) the working card stays
@@ -959,7 +967,8 @@ impl NativeChatView {
         .flatten()
         .map(|item| inset(item).into_any_element())
         .collect();
-        let editor = self.with_composer_top_right(
+        let expand_shown = self.composer_expand_shown();
+        let editor = self.with_catch_up_button(
             div()
                 .id("composer-editor")
                 .relative()
@@ -967,10 +976,6 @@ impl NativeChatView {
                 .aria_label("Message composer")
                 .min_w_0()
                 .w_full()
-                // React's floating input thumb stops 2px short of the viewport's right edge
-                // (app-scrollbars.ts places the 5px bar at `right - 7px`). gpui-component pins a
-                // custom-thickness thumb to the track edge, so the field gives back those 2px.
-                .pr(px(2.0 * s))
                 .when(maximized, |this| this.flex_1().h_full().min_h_0())
                 // A click into the box is the user choosing it over an open secret card
                 // (CDXC:Secrets 2026-11-19 in secret_request.rs); seen before the field's
@@ -1019,8 +1024,8 @@ impl NativeChatView {
                         div()
                             .absolute()
                             .top_0()
-                            .left_0()
-                            .right(px(2.0 * s))
+                            .left(px(TEXT_INSET * s))
+                            .right(px(FIELD_PAD_RIGHT * s))
                             .flex()
                             .items_center()
                             .gap(px(8.0 * s))
@@ -1056,11 +1061,13 @@ impl NativeChatView {
                         .scrollbar_show(gpui_component::scroll::ScrollbarMode::Scrolling)
                         .w_full()
                         .p_0()
-                        // A draft with a code panel gives the panel room on both sides
-                        // (`composer_code_outset` in composer_code.rs); the text stays put.
-                        .when(code_outset > px(0.0), |this| {
-                            this.px(code_outset).mx(-code_outset)
-                        })
+                        // The field clips at its own box, so the text's insets are its padding:
+                        // a code panel reaches into them (composer_code.rs), and the scroll bar
+                        // stays at the field's right edge (`SCROLLBAR_EDGE`).
+                        .pl(px(TEXT_INSET * s))
+                        .pr(px((FIELD_PAD_RIGHT
+                            + if expand_shown { EXPAND_ROOM } else { 0.0 })
+                            * s))
                         .text_size(px(14.0 * s))
                         .text_color(p.primary)
                         .line_height(px(editor_line_height))
@@ -1086,17 +1093,22 @@ impl NativeChatView {
             window,
             cx,
         );
-        // The button that fills the chat with the box sits by the first line of a long text.
-        let expand = self.composer_expand_shown().then(|| {
+        // The button that fills the chat with the box sits by the first line of a long text, in the
+        // room the field's padding keeps for it and clear of the scroll bar right of it.
+        let expand = expand_shown.then(|| {
             div()
-                .flex_shrink_0()
-                .mt(px(-2.0 * s))
-                .mr(px(-2.0 * s))
+                .absolute()
+                .top(px(-2.0 * s))
+                .right(px((PAD + TEXT_INSET - SCROLLBAR_EDGE - 2.0) * s))
                 .child(self.expand_button(p, cx))
         });
-        let options = (!self.collab_guest() && !self.is_page_box())
-            .then(|| self.render_option_pills(&model, &effort, p, cx));
-        let toolbar = self.render_toolbar(p, cx);
+        let options = (!self.collab_guest() && !self.is_page_box()).then(|| match self.in_gx_air {
+            // CDXC:GxAir 2026-12-26 DECISION:
+            // User: "really simple tho no pills above it", and of the menu behind the plus: "just photo or file for now". So the box has the plus, Dictate and Send, and the plus opens the picker without a menu of one row. The model and More actions are rows of the details panel (session_details/air.rs).
+            true => self.host_button("photoOrFile", "titlebar/plus.svg", p, cx),
+            false => self.render_option_pills(&model, &effort, p, cx),
+        });
+        let toolbar = self.render_toolbar(p, window, cx);
         // Quiet lines about the box itself (box_notes.rs), under its text.
         let notes = self
             .render_box_notes(p, cx)
@@ -1114,12 +1126,12 @@ impl NativeChatView {
             .map(|this| {
                 this.child(
                     div()
+                        .relative()
                         .flex()
                         .items_start()
-                        .w_full()
+                        // Past the box's padding, so the field's scroll bar is at its edge.
+                        .mr(px((SCROLLBAR_EDGE - PAD) * s))
                         .min_w_0()
-                        .px(px(TEXT_INSET * s))
-                        .gap(px(ROW_GAP * s))
                         .when(maximized, |this| this.flex_1().min_h_0())
                         .child(
                             div()
@@ -1199,15 +1211,16 @@ impl NativeChatView {
         // CDXC:SessionChat 2026-09-18 WHY: React's inline composer had a zero-height notification section before its field, contributing one grid gap even while idle. Reserve that same gap here when nothing stacks above the box.
         // The chat's pills ride in a strip along the box's top edge, inside its border
         // (pills_strip.rs); what the box holds under it is unchanged.
-        let pills_strip = if maximized || self.collab_guest() || self.is_page_box() {
-            self.set_where_pill_shows_project(false, cx);
-            None
-        } else {
-            let strip = self.render_pills_strip(p, cx);
-            let shows = self.where_pill_project_in_strip();
-            self.set_where_pill_shows_project(shows, cx);
-            strip
-        };
+        let pills_strip =
+            if maximized || self.collab_guest() || self.is_page_box() || self.in_gx_air {
+                self.set_where_pill_shows_project(false, cx);
+                None
+            } else {
+                let strip = self.render_pills_strip(p, cx);
+                let shows = self.where_pill_project_in_strip();
+                self.set_where_pill_shows_project(shows, cx);
+                strip
+            };
         footer = footer.child(
             div()
                 .relative()
@@ -1230,6 +1243,17 @@ impl NativeChatView {
                     this.border_color(p.ring).shadow(vec![
                         gpui::BoxShadow::new(px(0.0), px(0.0), p.ring.opacity(0.2))
                             .spread_radius(px(3.0 * s)),
+                    ])
+                })
+                // A Live page's box floats at the page's end (page_box.rs).
+                .when(self.is_page_box() && !self.composer_drop_hover, |this| {
+                    this.shadow(vec![
+                        gpui::BoxShadow::new(
+                            px(0.0),
+                            px(6.0 * s),
+                            gpui::black().opacity(if p.light { 0.14 } else { 0.35 }),
+                        )
+                        .blur_radius(px(18.0 * s)),
                     ])
                 })
                 .bg(p.composer_background)
@@ -1281,6 +1305,22 @@ impl NativeChatView {
             .when(maximized, |this| this.h_full().min_h_0())
             .child(footer)
             .into_any_element()
+    }
+
+    /// The column the chat box fills, to be centred in its row: its widest width and the margin at
+    /// both sides. What belongs to the box but is drawn around it takes the same one
+    /// (app/page_change_box.rs), so their edges line up at every window width.
+    pub(crate) fn composer_column(&self, p: &ChatAppearance, maximized: bool) -> gpui::Div {
+        let s = p.scale;
+        div()
+            .w_full()
+            .px(px(16.0 * s))
+            .max_w(px(768.0 * s))
+            // CDXC:SessionChat 2026-11-07 DECISION:
+            // Chat box matches transcript width (`chatComposerMatchesTranscriptWidth`, desktop only). User: "the input bar itself... is very narrow, it does not get wider with the rest". On, the chat box, its pill strip and the status line under it take the transcript column's width, the Transcript width percentage and the width the rows hold while a panel slides (render.rs), so they shrink on a narrow pane exactly as the rows do. Off keeps the fixed 768px chat box: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now".
+            .when(p.composer_matches_transcript && !maximized, |this| {
+                self.with_transcript_width(this, p)
+            })
     }
 
     /// The row the chat box is centred in.

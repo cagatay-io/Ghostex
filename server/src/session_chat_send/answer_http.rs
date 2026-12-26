@@ -1250,6 +1250,8 @@ async fn answer_session_chat_prompt(
         //   again on the card of an agent Ghostex can't sign in restarts the chat and sends the
         //   message the sign-in failure ate once more.
         // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
+        // - Move anyway and Leave it here on "This chat didn't move" (no_project/after_turn.rs):
+        //   the move ends the chat's background job.
         let persons_own = matches!(
             action_id,
             Some(
@@ -1262,6 +1264,8 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
+                    | crate::no_project::ACTION_MOVE
+                    | crate::no_project::ACTION_STAY
             )
         );
         if persons_own && !caller.is_some_and(crate::security::Principal::is_users_own_caller) {
@@ -1577,6 +1581,7 @@ async fn answer_session_chat_prompt(
                     decision,
                     option_id,
                     tool_use_id.as_deref(),
+                    params.get("declinedBy").and_then(Value::as_str),
                 )
                 .await
                 {
@@ -1802,13 +1807,37 @@ async fn answer_session_chat_prompt(
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
                 let tool_use_id = native.tool_use_id.as_deref();
-                let blocking_res = crate::acp::channel::answer_question(
-                    &target.project_id,
-                    &target.session_id,
-                    &raw_selections,
+                if let Some(error) = crate::model_switch_question::refuse_unless_user(
+                    caller,
+                    &params,
+                    &target.session,
                     tool_use_id,
-                )
-                .await;
+                    peer_user_click,
+                ) {
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
+                let blocking_res = match tool_use_id
+                    .filter(|id| crate::model_switch_question::is_model_switch_id(Some(id)))
+                {
+                    Some(card) => {
+                        crate::model_switch_question::take_back::answer(
+                            state,
+                            &target,
+                            &raw_selections,
+                            card,
+                        )
+                        .await
+                    }
+                    None => {
+                        crate::acp::channel::answer_question(
+                            &target.project_id,
+                            &target.session_id,
+                            &raw_selections,
+                            tool_use_id,
+                        )
+                        .await
+                    }
+                };
                 let final_res = match blocking_res {
                     Ok(ok) => Ok(ok),
                     Err(err) if err.code == "noPendingQuestion" && !native.may_be_message => {
@@ -2377,6 +2406,14 @@ async fn answer_session_chat_prompt(
             });
             let screen =
                 crate::session_chat_send::capture_session_terminal_text(&target.zmx_name).await;
+            if let Some(error) = crate::model_switch_question::refuse_menu_unless_user(
+                caller,
+                &params,
+                screen.as_deref(),
+                peer_user_click,
+            ) {
+                return domain_error_response(endpoint_path, request_id, error);
+            }
             let skips_outright = screen.as_deref().is_some_and(|text| {
                 crate::session_chat_options::session_chat_option_agent(agent.as_deref())
                     == Some(crate::session_chat_options::SessionChatOptionAgent::Cursor)

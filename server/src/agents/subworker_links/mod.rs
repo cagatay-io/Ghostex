@@ -13,14 +13,18 @@
 //! SEE-ALSO: records.rs (the links), presentation.rs (what clients read), server/src/server/subworker_runtime.rs (the watcher), packages/gx-core/src/sidebar_view/threads.rs and apps/mobile/app/src/contract/coordinatorTree.ts (the nesting).
 
 mod backfill;
+mod opened_by_agent;
 mod presentation;
 mod records;
 mod remote;
+mod seen;
 
 pub(crate) use backfill::*;
+pub(crate) use opened_by_agent::*;
 pub(crate) use presentation::*;
 pub(crate) use records::*;
 pub(crate) use remote::*;
+pub(crate) use seen::*;
 
 use rusqlite::Connection;
 use serde_json::{Map, Value};
@@ -31,7 +35,7 @@ use crate::security::Principal;
 
 /// `false` on a create whose session must stay an ordinary one (`--standalone`, or `--lead`,
 /// which links it another way).
-pub(crate) const SUBWORKER_PARAM: &str = "subworker";
+pub const SUBWORKER_PARAM: &str = "subworker";
 
 /// Whether the create may make a subworker: not one that says no, restores a closed session, or
 /// starts something with a place of its own.

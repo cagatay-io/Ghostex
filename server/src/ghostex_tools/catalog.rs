@@ -63,7 +63,7 @@ pub(super) enum Reads {
     Inline,
     /// `--flag value` only, and `--` before the words (ghostex_cli/agents/arguments.rs).
     Separate,
-    /// `--flag value` only, with no `--` (ghostex_cli/visual.rs).
+    /// `--flag value` only, with no `--` (ghostex_cli/visual_options.rs).
     SeparateWithoutDashes,
 }
 
@@ -176,9 +176,9 @@ pub(super) const TOOLS: &[Tool] = &[
         command: &["needs-you", "status"],
         words: &[word("title", true, "What happened, in a few words.")],
         flags: &[
-            flag("detail", Takes::Text, "The report (Markdown, up to 4000 characters)."),
+            flag("detail", Takes::Text, "The report (Markdown, up to 4000 characters). The user sees all of it when the card opens."),
             flag("link", Takes::Text, "A link: <url> or <label>=<url>."),
-            flag("details", Takes::Text, "More, behind Details (Markdown)."),
+            flag("details", Takes::Text, "More of the report, shown under it (Markdown)."),
             flag("availability", Takes::Text, "Where the result can be used."),
             flag("checkpoint", Takes::Switch, "Only when the user asked for a check-in mid-task."),
             JSON,
@@ -427,7 +427,7 @@ fn input_schema(tool: &Tool, portable: bool) -> Value {
 /// The tools as MCP's `tools/list` gives them, reduced to single types without
 /// `additionalProperties` when `portable` is true (clients other than Claude Code and Codex, such
 /// as Antigravity / Gemini).
-pub(crate) fn tool_list_for(portable: bool) -> Vec<Value> {
+pub fn tool_list_for(portable: bool) -> Vec<Value> {
     let mut tools: Vec<Value> = TOOLS
         .iter()
         .map(|tool| {

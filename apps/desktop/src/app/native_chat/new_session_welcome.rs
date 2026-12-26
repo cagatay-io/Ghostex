@@ -18,7 +18,7 @@ use crate::app::window::native_modal_kit::css_mix;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui::{div, img, px, rgb, svg};
 use serde_json::{Value, json};
@@ -101,6 +101,7 @@ impl NativeChatView {
         &mut self,
         state: &Value,
         p: &ChatAppearance,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
@@ -131,7 +132,7 @@ impl NativeChatView {
                 .ok()
             })
         {
-            return self.render_chief_welcome(&card, p, cx);
+            return self.render_chief_welcome(&card, p, window, cx);
         }
 
         if let Some(welcome) = state["newSessionWelcome"].as_object() {
@@ -267,32 +268,27 @@ impl NativeChatView {
                 .justify_center()
                 .gap(px(6.0 * s))
                 .max_w(px(520.0 * s))
-                .children(
-                    STARTER_TASKS
-                        .into_iter()
-                        .filter(|(id, ..)| *id != "starter-explore" || !self.config.in_flow)
-                        .map(|(id, label, prompt)| {
-                            div()
-                                .id(id)
-                                .role(gpui::Role::Button)
-                                .aria_label(label)
-                                .px(px(11.0 * s))
-                                .py(px(6.0 * s))
-                                .rounded(px(999.0 * s))
-                                .bg(wash)
-                                .border_1()
-                                .border_color(border)
-                                .chat_cursor_pointer()
-                                .hover(move |style| style.bg(hover_wash))
-                                .text_size(px(12.0 * s))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.foreground.opacity(0.88))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.replace_draft(prompt, false, false, cx);
-                                }))
-                        }),
-                )
+                .children(STARTER_TASKS.into_iter().map(|(id, label, prompt)| {
+                    div()
+                        .id(id)
+                        .role(gpui::Role::Button)
+                        .aria_label(label)
+                        .px(px(11.0 * s))
+                        .py(px(6.0 * s))
+                        .rounded(px(999.0 * s))
+                        .bg(wash)
+                        .border_1()
+                        .border_color(border)
+                        .chat_cursor_pointer()
+                        .hover(move |style| style.bg(hover_wash))
+                        .text_size(px(12.0 * s))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.foreground.opacity(0.88))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.replace_draft(prompt, false, false, cx);
+                        }))
+                }))
                 .into_any_element(),
         )
     }

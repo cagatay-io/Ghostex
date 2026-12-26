@@ -5,7 +5,7 @@
 //! User: "please 1 thing we must fix is to never show toasts with buttons inside them 1- they look ugly 2- they can be missed. show a nice modal middle of screen for all such cases so the user doesnt' miss it and make sure the dialog looks nice please". On Windows they nearly missed a Windows Hello approval that came as a toast while adding a remote computer. Every app toast that carries a button (`GpuiAppToast::has_buttons`) opens this modal instead, centred over the main window in the dialog style: an icon, a clear title, one or two plain lines, who asked and on which computer when there is one, and the buttons. Several waiting show one at a time with "1 of 3" and move on after each answer; they never stack. An approval never approves on Enter: only a click on Approve (and then the system prompt) does (and since 2026-12-06 Cmd+Enter or Ctrl+Enter, below), and Escape, Close or the corner X only puts it aside, still waiting, until the next notice arrives (a pairing card's Escape denies, below). Toasts stay for plain information with no button.
 //!
 //! CDXC:AppModal 2026-12-06 DECISION:
-//! User: "Approve only with Ctrl+Enter (Cmd+Enter on Mac)". On Warchief (Hyprland, no mouse) the "Let <computer> link its agents with this computer?" card had focus but Tab did nothing, so Approve couldn't be reached. This keeps the 2026-11-08 rule above (an approval never approves on Enter) and replaces the 2026-12-03 wording that let Enter or Space press a focused Approve. Tab and Shift+Tab move a visible focus ring between Deny and Approve, the window's only GPUI tab stops (the window's `Root` binds Tab and Shift+Tab to walk tab stops, so the card does not handle Tab). An approval opens with Deny focused. Plain Enter or Space never approves: on a focused Deny they deny, on a focused Approve they do nothing. Approve takes a click or Cmd+Enter (Ctrl+Enter off the Mac) with no other modifier, from either button; a held key's repeats do not count. Escape denies on a card with three words to compare (a phone or computer pairing, a server link); any other approval keeps Escape as put aside. A keyboard Approve sends the same `Act` as a click, so gxserver's check of who approved (`link_approval` in server/src/remote_access/server_links.rs: only this app's owner session or a paired phone, never a terminal or an agent) and Settings > Security's Touch ID or password apply to it unchanged.
+//! User: "Approve only with Ctrl+Enter (Cmd+Enter on Mac)". On Warchief (Hyprland, no mouse) the "Let <computer> link its agents with this computer?" card had focus but Tab did nothing, so Approve couldn't be reached. This keeps the 2026-11-08 rule above (an approval never approves on Enter) and replaces the 2026-12-03 wording that let Enter or Space press a focused Approve. Tab and Shift+Tab move a visible focus ring between Deny and Approve, the window's only GPUI tab stops (the window's `Root` binds Tab and Shift+Tab to walk tab stops, so the card does not handle Tab). An approval opens with Deny focused. Plain Enter or Space never approves: on a focused Deny they deny, on a focused Approve they do nothing. Approve takes a click or Cmd+Enter (Ctrl+Enter off the Mac) with no other modifier, from either button; a held key's repeats do not count. Escape denies on a card with a PIN to compare (a phone or computer pairing, a server link); any other approval keeps Escape as put aside. A keyboard Approve sends the same `Act` as a click, so gxserver's check of who approved (`link_approval` in server/src/remote_access/server_links.rs: only this app's owner session or a paired phone, never a terminal or an agent) and Settings > Security's Touch ID or password apply to it unchanged.
 //!
 //! The view only draws the notices it is given and reports clicks; the app keeps the queue
 //! (app/notice_modal_host.rs). It holds no app types, so the native-modal-demo draws it too.
@@ -18,7 +18,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
+use web_time::Instant;
 
 pub(crate) const NOTICE_MODAL_WIDTH: f32 = 440.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
@@ -70,12 +71,14 @@ pub(crate) struct NoticeModalItem {
     /// ask, app/remote_screen_state.rs), or a notice's second answer in place of Close ("Pick
     /// another agent"); it sends [`NoticeModalCommand::Middle`].
     pub(crate) middle_label: Option<String>,
+    /// The third button is the lasting yes ("Keep from now on"), so the approve chord isn't its.
+    pub(crate) middle_lasts: bool,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
     /// A small line under the rest: what Approve does next (the system prompt).
     pub(crate) hint: Option<String>,
     /// A phone or computer asking to pair: drawn like the Connect a phone window, with its name,
-    /// its three words and Not my phone beside Approve (CDXC:RemotePairing 2026-11-10 in
+    /// its PIN and Not my phone beside Approve (CDXC:RemotePairing 2026-11-10 in
     /// window/connect_device_modal.rs).
     pub(crate) pairing: Option<NoticeModalPairing>,
 }
@@ -87,7 +90,7 @@ pub(crate) struct NoticeModalPairing {
     /// "iPhone", "Android", "phone" or "computer".
     pub(crate) kind_label: String,
     pub(crate) phone: bool,
-    /// 4-character verification PIN (replaces word codes); `None` only for older peers.
+    /// The match PIN (replaces word codes); `None` only for older peers.
     pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
     /// The one line under the PIN/words: "Approve only if m7-arch shows the same PIN."
@@ -121,7 +124,7 @@ pub(crate) enum NoticeKey {
     Approve,
     /// The same chord on an approval with a middle button: that button ([`notice_key`]).
     Middle,
-    /// Escape on a card with three words to compare.
+    /// Escape on a card with a PIN to compare.
     Deny,
     /// Escape (an approval is put aside, still waiting), or Enter on a notice that is no approval.
     Close,
@@ -166,6 +169,7 @@ pub(crate) fn notice_key(
         "enter"
             if approval
                 && item.middle_label.is_some()
+                && !item.middle_lasts
                 && mods == NoticeKeyMods::ApproveChord
                 && !held =>
         {
@@ -200,7 +204,15 @@ pub(crate) struct GpuiNoticeModalWindow {
     approve_focus: FocusHandle,
     /// Another notice came to the front: focus it on the next frame ([`opens_on_deny`]).
     refocus: bool,
+    /// Since when the shown notice reads as it does ([`TOO_SOON`]).
+    drawn_at: Instant,
 }
+
+/// CDXC:Security 2026-12-26 WHY:
+/// The words, the PIN and the order of the waiting approvals come from gxservers, and one that lies
+/// could change the shown card under the pointer, so that a click meant for one card said yes to
+/// another. A yes this soon after the shown approval changed was meant for what stood there before.
+const TOO_SOON: Duration = Duration::from_millis(700);
 
 impl GpuiNoticeModalWindow {
     pub(crate) fn new(
@@ -222,6 +234,7 @@ impl GpuiNoticeModalWindow {
             middle_focus: cx.focus_handle().tab_stop(true),
             approve_focus: cx.focus_handle().tab_stop(true),
             refocus: true,
+            drawn_at: Instant::now(),
         };
         this.apply_initial_focus(window, cx);
         this
@@ -245,6 +258,9 @@ impl GpuiNoticeModalWindow {
             self.fit.refit();
             self.copied = None;
             self.refocus = true;
+        }
+        if items.first() != self.items.first() {
+            self.drawn_at = Instant::now();
         }
         self.items = items;
         cx.notify();
@@ -271,7 +287,15 @@ impl GpuiNoticeModalWindow {
         let Some(item) = self.items.first() else {
             return;
         };
-        (self.host)(command(item.id.clone()), cx);
+        let command = command(item.id.clone());
+        let yes = matches!(
+            command,
+            NoticeModalCommand::Act { .. } | NoticeModalCommand::Middle { .. }
+        );
+        if yes && item.tone == NoticeModalTone::Approval && self.drawn_at.elapsed() < TOO_SOON {
+            return;
+        }
+        (self.host)(command, cx);
     }
 
     fn close_current(&mut self, cx: &mut Context<Self>) {
@@ -423,7 +447,7 @@ impl GpuiNoticeModalWindow {
                     &p,
                     pairing.pin.as_deref(),
                     &pairing.words,
-                    false,
+                    CodeSize::Big,
                 ))
                 .child(Self::text(13.0, 19.0, p.muted, check))
                 .into_any_element(),
@@ -566,16 +590,20 @@ impl GpuiNoticeModalWindow {
             .next()
             .unwrap_or("Approve")
             .to_lowercase();
+        // Windows and Linux keys take no cap around them.
+        let spaced = ghostex_settings_catalog::key_icons::keys_are_spaced(mac);
         let cap = h_flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(4.0))
             .h(px(20.0))
             .min_w(px(20.0))
-            .px(px(6.0))
-            .rounded(px(5.0))
-            .bg(hsla(p.foreground).opacity(0.1))
+            .when(!spaced, |cap| {
+                cap.gap(px(4.0))
+                    .px(px(6.0))
+                    .rounded(px(5.0))
+                    .bg(hsla(p.foreground).opacity(0.1))
+            })
             .text_size(px(12.0))
             .line_height(px(16.0))
             .font_weight(FontWeight::MEDIUM)
@@ -614,12 +642,13 @@ impl GpuiNoticeModalWindow {
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                // A middle button takes the chord and the hint's room (`notice_key`).
-                .child(if item.middle_label.is_some() {
-                    h_flex().flex_1().min_w_0().into_any_element()
-                } else {
-                    self.approve_shortcut_hint(&approve_label, cx)
-                })
+                .justify_end()
+                // A middle button takes the hint's room (`notice_key`).
+                .children(
+                    item.middle_label
+                        .is_none()
+                        .then(|| self.approve_shortcut_hint(&approve_label, cx)),
+                )
                 .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-deny",
@@ -810,11 +839,12 @@ mod tests {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: words.then(|| NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                pin: Some("K7M4".to_string()),
+                pin: Some("K7M4QX".to_string()),
                 words: Vec::new(),
                 check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
@@ -833,6 +863,7 @@ mod tests {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         }
     }
@@ -964,6 +995,7 @@ mod tests {
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let view = slot.borrow_mut().take().expect("the notice view");
+            view.update(cx, |view, _| view.drawn_at -= TOO_SOON);
             (view, cx, sent)
         }
 
@@ -1041,6 +1073,17 @@ mod tests {
                 sent.borrow()[1],
                 NoticeModalCommand::Act { id: "link".into() }
             );
+        }
+
+        #[gpui::test]
+        fn a_yes_right_after_the_card_changed_does_not_count(cx: &mut TestAppContext) {
+            let (view, cx, sent) = open(vec![approval("link", true)], cx);
+            let mut swapped = approval("link", true);
+            swapped.title = "Another question".into();
+            view.update(cx, |view, cx| view.set_items(vec![swapped], cx));
+            let chord = approve_chord(cx);
+            press(cx, chord);
+            assert!(sent.borrow().is_empty());
         }
 
         #[gpui::test]

@@ -10,6 +10,18 @@ pub(super) fn order_menu_command(item: &Value) -> Option<&Value> {
         .then_some(command)
 }
 
+/// Which part of a menu lines up with what it hangs from, across.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum SidebarMenuAlign {
+    /// The left edges meet.
+    #[default]
+    Left,
+    /// The right edges meet.
+    Right,
+    /// The middles meet: a sidebar row's own menu.
+    Center,
+}
+
 /// Where a panel sits relative to its anchor point.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) enum SidebarMenuPlacement {
@@ -18,14 +30,14 @@ pub(crate) enum SidebarMenuPlacement {
     #[default]
     Pointer,
     /// Hung from what opened it, a sidebar row or a button (`owner`): `gap` below it, and above it
-    /// instead when the sidebar has no room below. Across, its left edge (or, with `align_right`,
-    /// its right edge) is on `from`'s: the button that opened it, a zero-width span at a
-    /// right-click's pointer, or the owner itself; the other edge of `from` when that side runs
-    /// out of sidebar.
+    /// instead when the sidebar has no room below. Across, `align` says which part of it is on
+    /// the same part of `from` (the button that opened it, a zero-width span at a right-click's
+    /// pointer, or the owner itself). An edge goes to the other edge of `from` when that side runs
+    /// out of sidebar; a centred menu moves just far enough to stay inside.
     Attached {
         owner: Bounds<Pixels>,
         from: Bounds<Pixels>,
-        align_right: bool,
+        align: SidebarMenuAlign,
         gap: Pixels,
     },
     /// A submenu beside the panel that opened it (`parent`), `gap` to its right with its first
@@ -96,6 +108,14 @@ pub(crate) fn menu_left_at_button(
     }
     .min(max_right - width)
     .max(min_left)
+}
+
+/// The left edge of a `width`-wide menu whose middle is at `center`, moved just far enough to stay
+/// `side` inside `area`.
+fn menu_left_centered(center: Pixels, area: Bounds<Pixels>, side: Pixels, width: Pixels) -> Pixels {
+    (center - width / 2.0)
+        .min(area.right() - side - width)
+        .max(area.left() + side)
 }
 
 /// The height of a searchable menu's field row above its rows, before the zoom.
@@ -224,6 +244,9 @@ pub(crate) struct SidebarMenuPanel {
     pub(crate) scroll: gpui::ScrollHandle,
     pub(crate) anchor: Point<Pixels>,
     pub(crate) placement: SidebarMenuPlacement,
+    /// The middle a `Pointer` panel is centred on: the row's, for a submenu of a menu centred on
+    /// its row. `None` centres it across the sidebar.
+    pub(crate) center_x: Option<Pixels>,
     pub(crate) selected: Option<usize>,
     pub(crate) pages: Vec<Vec<Value>>,
     /// Border-box height of the rendered rows, measured after layout.
@@ -243,6 +266,9 @@ pub(crate) struct SidebarMenuPanel {
     /// The panel's width (before the zoom) and how many quick-row tiles it fits, from the last
     /// `fit_quick_tiles`; rows swapped in later keep that fit.
     pub(crate) quick_fit: Option<(f32, usize)>,
+    /// The width (before the zoom) that shows every row whole, measured when the menu opened. Set
+    /// for the sidebar's ☰ menu and New session's, which then open wider than a narrow sidebar.
+    pub(crate) whole_rows_width: Option<f32>,
     /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
     /// came from are the last of `pages`.
     pub(crate) picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
@@ -262,8 +288,11 @@ pub(crate) struct SidebarMenuState {
     pub(crate) trigger: Option<String>,
     pub(crate) scale: f32,
     /// Keeps `window`'s tooltips hidden while the menu is up (`Root::suppress_tooltips`). `None`
-    /// only while the pointer is on a row's (i), whose tooltip is the one exception.
+    /// only while the pointer is on a row's (i) or on a row with a hint of its own, the exceptions.
     pub(crate) tooltips: Option<gpui::TooltipSuppression>,
+    /// The row under the pointer whose hint is up or on its way: its panel and place in it
+    /// (menus/row_hint.rs).
+    pub(crate) hinted: Option<(usize, usize)>,
     /// Where the menu may sit, when it opens outside the sidebar (the Beads view's menus, in the
     /// side panel); `None` keeps it inside the sidebar.
     pub(crate) region: Option<Bounds<Pixels>>,
@@ -288,6 +317,7 @@ impl SidebarMenuPanel {
             scroll: Default::default(),
             anchor,
             placement: SidebarMenuPlacement::Pointer,
+            center_x: None,
             selected: None,
             pages: vec![],
             measured_height: None,
@@ -297,6 +327,7 @@ impl SidebarMenuPanel {
             armed: None,
             armed_at: None,
             quick_fit: None,
+            whole_rows_width: None,
             picker: None,
             #[cfg(test)]
             back_to_top: 0,
@@ -647,6 +678,10 @@ impl SidebarMenuPanel {
         if self.picker.is_some() {
             return crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + QUICK_ROW_INSET;
         }
+        // As wide as the button that opened it, and wider only for a text that needs it.
+        if let Some(button) = self.button_width() {
+            return self.whole_rows_width.unwrap_or(0.0).max(button);
+        }
         let min = if self.search.is_some() {
             // The field's placeholder has to fit.
             260.0
@@ -688,9 +723,11 @@ impl SidebarMenuPanel {
                 if marks {
                     extra += 22.0;
                 }
-                // Its hotkey, an icon or a letter each about 13px wide, or room for its letter.
+                // Its hotkey, or room for its letter.
                 extra += match item["keyLabel"].as_str() {
-                    Some(keys) => 18.0 + keys.chars().count() as f32 * 13.0,
+                    Some(keys) => {
+                        18.0 + ghostex_settings_catalog::key_icons::hotkey_ems(keys) * 13.0
+                    }
                     None => 24.0,
                 };
                 if item.get("secondary").is_some() {
@@ -709,6 +746,56 @@ impl SidebarMenuPanel {
             })
             .fold(f32::max(min, tiles_width), f32::max)
             .ceil()
+    }
+
+    /// The width (before the zoom) of the button this menu matches, when it asks for that.
+    pub(crate) fn button_width(&self) -> Option<f32> {
+        let width = self.items.first()?["menuButtonWidth"].as_f64()?;
+        Some(width as f32)
+    }
+
+    /// The width (before the zoom) that shows every row's label and hotkey whole. `measure` gives
+    /// a text's width in the menu's font at 13px.
+    pub(crate) fn whole_rows_width(&self, measure: impl Fn(&str) -> f32) -> f32 {
+        // Panel padding 6+6, border 1+1, row inset 10+10, icon 16, gap 8.
+        const CHROME: f32 = 58.0;
+        let marks = self
+            .items
+            .iter()
+            .any(|item| row_has_arrow(item) || item["checked"] == true);
+        self.items
+            .iter()
+            .filter(|item| item["separator"] != true && item.get("quick").is_none())
+            .map(|item| {
+                let mut width = CHROME + measure(item["label"].as_str().unwrap_or_default());
+                let keys = item["keyLabel"].as_str();
+                // A row without a key gives the arrow's column to its label.
+                if row_has_arrow(item) || marks && keys.is_some() {
+                    width += 22.0;
+                }
+                if let Some(keys) = keys {
+                    width += 18.0 + measure(keys);
+                }
+                // The chip's 5px of padding, its border and the 4px before it.
+                if let Some(tag) = item["tag"].as_str() {
+                    width += 16.0 + measure(tag);
+                }
+                width
+            })
+            .fold(0.0, f32::max)
+            .ceil()
+    }
+
+    /// The middle this panel's submenus are centred on, when it is centred on a row itself.
+    pub(crate) fn row_center(&self) -> Option<Pixels> {
+        match self.placement {
+            SidebarMenuPlacement::Attached {
+                from,
+                align: SidebarMenuAlign::Center,
+                ..
+            } => Some(from.center().x),
+            _ => self.center_x,
+        }
     }
 
     /// CDXC:AgentLauncher 2026-09-19 DECISION:
@@ -784,14 +871,28 @@ impl SidebarMenuPanel {
         if let SidebarMenuPlacement::Attached {
             owner,
             from,
-            align_right,
+            align,
             gap,
         } = self.placement
         {
-            // No margin against the sidebar's sides: the owner sits inside them, and the panel's
-            // edge has to meet the owner's exactly.
-            let left =
-                menu_left_at_button(from, align_right, sidebar.left(), sidebar.right(), width);
+            // Still under its button, and past the sidebar's side only by what its rows need.
+            let whole = gpui::px(self.whole_rows_width.unwrap_or(0.0) * scale);
+            let right = sidebar.right().max(sidebar.left() + side + whole);
+            let width = width.max(whole);
+            let left = match align {
+                SidebarMenuAlign::Center => {
+                    menu_left_centered(from.center().x, sidebar, side, width)
+                }
+                // No margin against the sidebar's sides: the owner sits inside them, and the
+                // panel's edge has to meet the owner's exactly.
+                SidebarMenuAlign::Left | SidebarMenuAlign::Right => menu_left_at_button(
+                    from,
+                    align == SidebarMenuAlign::Right,
+                    sidebar.left(),
+                    right,
+                    width,
+                ),
+            };
             let below = owner.bottom() + gap;
             if let Some(max_height) = self.max_height {
                 let room = (sidebar.bottom() - margin - below).max(gpui::px(0.0));
@@ -821,7 +922,8 @@ impl SidebarMenuPanel {
                 .min(sidebar.right() - width - margin)
                 .max(sidebar.left() + margin)
         } else {
-            sidebar.left() + (sidebar.size.width - width) / 2.0
+            let center = self.center_x.unwrap_or(sidebar.center().x);
+            menu_left_centered(center, sidebar, side, width)
         };
         Bounds {
             origin: Point::new(
@@ -891,12 +993,8 @@ impl SidebarMenuState {
             if let Some(command) = item.get("command") {
                 return Some(command.to_string());
             }
-            let filters = [
-                ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL,
-                ghostex_gx_core::SHOW_ONLY_COMPUTERS_LABEL,
-            ];
             let label = item["label"].as_str().unwrap_or_default();
-            if item["children"].is_array() && filters.contains(&label) {
+            if item["children"].is_array() && label == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL {
                 return Some(format!("submenu:{label}"));
             }
             order_menu_command(item).map(|command| format!("choice:{command}"))
@@ -968,7 +1066,7 @@ mod tests {
             placement: SidebarMenuPlacement::Attached {
                 owner,
                 from: owner,
-                align_right: false,
+                align: SidebarMenuAlign::Left,
                 gap: px(3.0),
             },
             max_height: Some(px(420.0)),
@@ -1347,7 +1445,7 @@ mod tests {
         panel.placement = SidebarMenuPlacement::Attached {
             owner,
             from: owner,
-            align_right: false,
+            align: SidebarMenuAlign::Left,
             gap: px(3.0),
         };
         panel.measured_height = Some(px(5000.0));
@@ -1388,6 +1486,70 @@ mod tests {
         let bounds = dropdown(60).bounds(sidebar(400.0), 1.0, false);
         assert_eq!(bounds.top(), px(71.0));
         assert_eq!(bounds.bottom(), px(400.0 - 12.0));
+    }
+
+    /// A row's own menu in `sidebar`, the row `left` and `right` points in from its sides.
+    fn row_menu(sidebar: Bounds<Pixels>, left: f32, right: f32, scale: f32) -> SidebarMenuPanel {
+        let row = Bounds::new(
+            Point::new(sidebar.left() + px(left * scale), px(100.0)),
+            size(
+                sidebar.size.width - px((left + right) * scale),
+                px(32.0 * scale),
+            ),
+        );
+        let items = ["New chat here", "Rename", "Move to Space", "Hide"]
+            .map(|label| serde_json::json!({ "label": label }))
+            .to_vec();
+        SidebarMenuPanel {
+            placement: SidebarMenuPlacement::Attached {
+                owner: row,
+                from: row,
+                align: SidebarMenuAlign::Center,
+                gap: px(3.0 * scale),
+            },
+            ..SidebarMenuPanel::new(items, Point::default())
+        }
+    }
+
+    fn assert_near(a: Pixels, b: Pixels) {
+        assert!((a - b).abs() < px(0.01), "{a:?} is not {b:?}");
+    }
+
+    #[test]
+    fn a_rows_menu_is_centered_on_the_row() {
+        // The sidebar on the window's left and right, at zoom 1 and 2; the row's sides differ by
+        // the scrollbar's room.
+        for (x, scale) in [(0.0, 1.0), (48.0, 1.0), (1300.0, 1.0), (48.0, 2.0)] {
+            let sidebar = Bounds::new(
+                Point::new(px(x), px(0.0)),
+                size(px(342.0 * scale), px(900.0 * scale)),
+            );
+            let panel = row_menu(sidebar, 12.0, 18.0, scale);
+            let menu = panel.bounds(sidebar, scale, false);
+            let row = sidebar.center().x - px(3.0 * scale);
+            assert_near(menu.center().x, row);
+            // Its submenu sits on the same middle, not the sidebar's.
+            let submenu = SidebarMenuPanel {
+                center_x: panel.row_center(),
+                ..SidebarMenuPanel::new(panel.items.clone(), Point::new(px(x), px(200.0)))
+            };
+            assert_near(submenu.bounds(sidebar, scale, true).center().x, row);
+            assert_eq!(submenu.row_center(), panel.row_center());
+        }
+    }
+
+    #[test]
+    fn a_rows_menu_stays_inside_a_narrow_sidebar() {
+        for (width, left, right) in [
+            (160.0, 12.0, 18.0),
+            (342.0, 4.0, 310.0),
+            (342.0, 310.0, 4.0),
+        ] {
+            let sidebar = Bounds::new(Point::new(px(48.0), px(0.0)), size(px(width), px(900.0)));
+            let menu = row_menu(sidebar, left, right, 1.0).bounds(sidebar, 1.0, false);
+            assert!(menu.left() >= sidebar.left() + px(4.0));
+            assert!(menu.right() <= sidebar.right() - px(4.0));
+        }
     }
 
     #[test]

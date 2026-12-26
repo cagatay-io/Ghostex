@@ -744,15 +744,20 @@ pub(super) fn submit_now(
     }
     // A new chat whose worktree tray says a worktree: its first message moves it there.
     if action.kind == ActionKind::Send {
-        if let Some(effects) =
-            crate::menus::draft_worktree::intercept_send(state, text_param(action), &image_paths)
-        {
+        if let Some(effects) = crate::menus::draft_worktree::intercept_send(
+            state,
+            context,
+            text_param(action),
+            &image_paths,
+        ) {
             return effects;
         }
     }
     let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
     let mode = match action.kind {
-        ActionKind::Queue => SubmissionMode::Queue,
+        ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
+            SubmissionMode::Queue
+        }
         ActionKind::Compact => SubmissionMode::Compact,
         _ if !interrupt
             && action.param("sendNow") != Some(&Value::Bool(true))

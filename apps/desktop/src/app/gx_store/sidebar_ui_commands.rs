@@ -28,16 +28,6 @@ impl GhostexGpuiApp {
         command: &Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        #[cfg(not(ghostex_web))]
-        if command["type"] == "toggleGroup"
-            && let Some(fold) = command["groupId"]
-                .as_str()
-                .and_then(|id| self.gx_store_flow_fold_of(id))
-        {
-            let open = self.gx_store_flow_fold_is_open(&fold);
-            self.gx_store_set_flow_fold(fold, !open, cx);
-            return true;
-        }
         let Some(intent) = self.sidebar_command_intent(command) else {
             return false;
         };
@@ -65,8 +55,10 @@ impl GhostexGpuiApp {
             }),
             "toggleSection" => {
                 let section = command.get("section").and_then(Value::as_str)?;
-                let list = self.gx_store.sidebar_list.model();
-                Some(list.section_toggle(&text("groupId")?, SectionId::from_id(section)?))
+                Some(SidebarUiIntent::ToggleSection {
+                    storage_id: text("groupId")?,
+                    section: SectionId::from_id(section)?,
+                })
             }
             "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
                 sidebar_session_id: text("sessionId")?,
@@ -289,7 +281,7 @@ impl GhostexGpuiApp {
 
     /// The rows the list actually draws, in order: what a shift-click range is measured in.
     fn sidebar_rendered_session_ids(&self) -> Vec<String> {
-        let view = self.gx_store.sidebar_list.model().drawn_view();
+        let view = self.gx_store.sidebar_list.view();
         view.order
             .iter()
             .flat_map(|item| match item.kind {
@@ -328,9 +320,7 @@ impl GhostexGpuiApp {
             .sidebar_ui
             .state()
             .hidden_items
-            .group_ids
-            .iter()
-            .any(|held| held == group_id)
+            .hides_group(group_id)
     }
 
     fn sidebar_collection_hidden(&self, storage_id: &str) -> bool {
@@ -338,9 +328,7 @@ impl GhostexGpuiApp {
             .sidebar_ui
             .state()
             .hidden_items
-            .collection_keys
-            .iter()
-            .any(|held| held == storage_id)
+            .hides_collection(storage_id)
     }
 }
 
@@ -408,11 +396,6 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) -> Option<usize> {
-        // Ghostex Flow's list opens the lane, and its Space is not the project's.
-        #[cfg(not(ghostex_web))]
-        if self.gx_store_flow_reveal(sidebar_session_id, cx) {
-            return None;
-        }
         // The Unified list draws none of the Project sidebar's headings, so it opens its own shelf,
         // project group and filter first, whether or not the Project list can place the row.
         self.gx_store_unified_reveal(sidebar_session_id, cx);
@@ -427,16 +410,6 @@ impl GhostexGpuiApp {
                 now_ms,
             )
         }?;
-        // In Ghostex Flow only a lane's chat picks a Space, and a bot is in none.
-        #[cfg(not(ghostex_web))]
-        let plan = match self.islands_on() {
-            true => ghostex_gx_core::SidebarRevealPlan {
-                select_space: None,
-                remember_space: None,
-                ..plan
-            },
-            false => plan,
-        };
         let mut changed = 0;
         for intent in plan.intents(self.gx_store.sidebar_ui.state()) {
             if self.gx_store_apply_sidebar_ui_intent_unbuilt(intent, cx) {

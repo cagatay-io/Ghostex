@@ -14,7 +14,9 @@ use gpui::Pixels;
 use gpui::Point;
 
 use super::model::*;
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::prelude::*;
 
 /// How long the pointer may stay off the panel before it slides away, matching the AppKit host's
 /// own 0.2s grace.
@@ -82,8 +84,7 @@ impl GhostexGpuiApp {
             // A menu or a rename field opened from the floating sidebar owns the pointer for as
             // long as it is up; taking the panel away under it would close both.
             || self.native_sidebar.menu.is_some()
-            || self.native_sidebar.name_editor.is_some()
-            || self.native_sidebar.flow.new_lane.is_some();
+            || self.native_sidebar.name_editor.is_some();
         if let Some(until) = self.floating_reveal.requested_until {
             if hovered || now >= until {
                 self.floating_reveal.requested_until = None;

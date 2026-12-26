@@ -154,7 +154,7 @@ impl GhostexGpuiApp {
         would vanish instead of appearing in the workspace toast window.
         */
         if message.get("type").and_then(serde_json::Value::as_str) == Some("toast") {
-            // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its Undo
+            // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its Undo
             // runs in this session's chat view.
             if message
                 .get("chatUndo")
@@ -209,6 +209,18 @@ impl GhostexGpuiApp {
                     session_id, url, external, window, cx,
                 );
             }
+            return;
+        }
+        // Import answers in the menu of a page's row (native_chat/work_cards/row_parts.rs).
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("importPageAnswers") {
+            let remote = self
+                .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
+                    session_id,
+                ))
+                .and_then(|project| {
+                    self.gpui_remote_gxserver_request_target(&project.remote_machine_id)
+                });
+            self.import_answers_to_page(remote, cx);
             return;
         }
         if message.get("type").and_then(serde_json::Value::as_str) == Some("shareVisualPage") {
@@ -411,7 +423,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The coordinator board's view switch (native_chat/coordinator_board.rs): the Board pill
+        // The coordinator board's view switch (native_chat/coordinator_board/): the Board pill
         // opens that view until it is switched again, on every chat and every computer.
         if action == "setCoordinatorBoardView" {
             if let Some(view) = message
@@ -431,7 +443,7 @@ impl GhostexGpuiApp {
             return;
         }
         // The columns the coordinator board's columns view keeps collapsed to their strip
-        // (native_chat/coordinator_board.rs `toggle_board_column`), on every chat and computer.
+        // (native_chat/coordinator_board/columns.rs `toggle_board_column`), on every chat and computer.
         if action == "setCoordinatorBoardCollapsed" {
             if let Some(columns) = message.get("columns").and_then(serde_json::Value::as_str) {
                 let columns: Vec<&str> = columns
@@ -452,6 +464,10 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            return;
+        }
+        if action == "answerOwnerAsk" {
+            self.answer_owner_ask_of_chat(session_id, &message, cx);
             return;
         }
         // The offline-computer card (remote_conn/chat_computers.rs): a message to the chat's
@@ -486,6 +502,19 @@ impl GhostexGpuiApp {
                     self.close_hidden_visual_page(key, cx);
                 }
             }
+            return;
+        }
+        // Gx Air's details panel (native_chat/session_details/air.rs).
+        #[cfg(not(ghostex_web))]
+        if action == "nameAndFace" {
+            if let Some(group_id) = message.get("groupId").and_then(serde_json::Value::as_str) {
+                self.open_name_and_face(group_id, cx);
+            }
+            return;
+        }
+        #[cfg(not(ghostex_web))]
+        if action == "talk" {
+            self.gx_air_talk(session_id, window, cx);
             return;
         }
         // The working card's Links pill (native_chat/links_pill.rs) opens the session's links list.
@@ -845,7 +874,7 @@ impl GhostexGpuiApp {
             let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
             if local
                 && !project_id.is_empty()
-                && self.open_native_automate_for_routine(&project_id, &routine_id, window, cx)
+                && self.open_native_automate_for_routine(None, &project_id, &routine_id, window, cx)
             {
                 return;
             }
@@ -1077,11 +1106,13 @@ impl GhostexGpuiApp {
         // The where pill's project and computer lists (gx_store/chat_move.rs).
         if action == "moveChat" {
             if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                // Held until the answer: a chat that moved has closed its view by then.
+                let chat = self.native_chat_view_for_shell_session(session_id);
                 self.gx_store_move_chat(
                     session,
                     &message,
-                    move |app, answer, cx| {
-                        if let Some(chat) = app.native_chat_view_for_shell_session(session_id) {
+                    move |_, answer, cx| {
+                        if let Some(chat) = chat {
                             chat.update(cx, |chat, cx| chat.invoke(answer, cx));
                         }
                     },
@@ -1097,6 +1128,12 @@ impl GhostexGpuiApp {
             || action == "openAgentSession"
         {
             self.select_session_chat_fork_branch(session_id, &message, cx);
+            return;
+        }
+        // A link to a project (gx_store/chat_follow.rs).
+        if action == "openProject" {
+            let id = |key: &str| message[key].as_str().unwrap_or_default();
+            self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
             return;
         }
         // A coordinator's View playbook: the page its sidebar menu row opens

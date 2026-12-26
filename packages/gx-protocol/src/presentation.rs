@@ -113,6 +113,10 @@ pub struct PresentationCapabilities {
     /// (`Q4771`, `Q4772`). Absent on older daemons.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub native_mode_switch: bool,
+    /// The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it.
+    /// Without it such a computer still draws Recent until its app has numbered them.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub manual_session_order: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
@@ -1213,6 +1217,9 @@ pub struct PresentationSession {
     /// newest first, else by `createdAt`. Absent from older gxservers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_order_at: Option<String>,
+    /// When the user last wrote to it, from any of their apps. Absent from older gxservers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_message_at: Option<String>,
     /// `surface == workspace` and running or sleeping.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub visible_in_sidebar_by_default: bool,
@@ -1414,6 +1421,10 @@ pub struct PresentationSession {
     /// the one agents contact by default. Absent from an older gxserver.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_main_coordinator: bool,
+    /// What a coordinator said last, as one line; only while Gx Air is on there
+    /// (server/src/coordinators/last_line.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<PresentationGbotsLastMessage>,
     /// A chat of a GBot (server/src/gbots/presentation.rs): its bot and who opened it; absent
     /// for every other session and while GBots are off.
     #[serde(default, skip_serializing_if = "Option::is_none")]

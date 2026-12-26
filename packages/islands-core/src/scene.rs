@@ -7,6 +7,7 @@
 
 mod back;
 mod beside;
+mod coast;
 mod drag;
 mod edit;
 mod follow;
@@ -16,7 +17,6 @@ mod overview;
 
 pub use back::*;
 pub use drag::*;
-pub use edit::*;
 pub use follow::*;
 pub use frame::*;
 pub use input::*;
@@ -26,7 +26,8 @@ use crate::geom::*;
 use crate::layout::{LaneLayout, lane_layout};
 use crate::metrics::*;
 use crate::model::*;
-use crate::spring::{FADE, GEOM, Spring, TRAVEL};
+use crate::spring::{FADE, GEOM, Params, Spring, TRAVEL};
+use coast::Coast;
 use std::collections::HashMap;
 
 /// The strip never gets narrower than this.
@@ -226,9 +227,8 @@ pub struct Scene {
     pub(crate) lane_pos: Spring,
     /// 0 is one lane, 1 all of them.
     pub(crate) overview: Spring,
-    /// How small the lanes are when zoomed out, and where the button for one more goes.
+    /// How small the lanes are when zoomed out.
     far_scale: Spring,
-    far_new: (Spring, Spring),
     jump: Option<Jump>,
     pub(crate) pinching: bool,
     /// Nothing has the keyboard: the ground was clicked, or lanes were swiped through with nothing
@@ -245,6 +245,7 @@ pub struct Scene {
     /// The last click on a gap took the focus away.
     pub(crate) gap_blurred: bool,
     pub(crate) swipe: Swipe,
+    pub(crate) coast: Option<Coast>,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
     /// Where things stood in the lanes they were taken out of (`note_left`).
@@ -280,7 +281,6 @@ impl Scene {
             lane_pos: Spring::unit(at, TRAVEL),
             overview: Spring::unit(0.0, TRAVEL),
             far_scale: Spring::unit(1.0, GEOM),
-            far_new: (Spring::new(0.0, GEOM), Spring::new(0.0, GEOM)),
             jump: None,
             pinching: false,
             unfocused: false,
@@ -292,6 +292,7 @@ impl Scene {
             resized: false,
             gap_blurred: false,
             swipe: Swipe::default(),
+            coast: None,
             moved: Vec::new(),
             left: Vec::new(),
             started: false,
@@ -407,7 +408,7 @@ impl Scene {
         for (rank, lane) in self.lanes.list_mut().iter_mut().enumerate() {
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
-                Some(DropAt::Lane(id, drop)) if id == lane.id => Some(drop),
+                Some((id, drop)) if id == lane.id => Some(drop),
                 _ => None,
             });
             let layout = lane_layout(lane, self.view.size(), drop, skip);
@@ -447,6 +448,12 @@ impl Scene {
                 } else {
                     layout.cam_for(lane.focus.col, cam)
                 };
+                // Coasting stays as soft when one opens or closes on the way.
+                let to_tile = lane.focused().map(|tile| tile.id);
+                let coasts = |c: &Coast| c.lane == lane.id && Some(c.to) == to_tile;
+                if !self.coast.as_ref().is_some_and(coasts) {
+                    strip.cam.params = GEOM;
+                }
                 // A lane out of sight has no reason to be on its way.
                 if sideways == Motion::Follow || (rank != current && self.overview.value == 0.0) {
                     strip.cam.follow(to)
@@ -565,7 +572,6 @@ impl Scene {
             self.jump = None;
         }
         moving |= self.far_scale.step(dt);
-        moving |= self.far_new.0.step(dt) | self.far_new.1.step(dt);
         for (id, strip) in &mut self.strips {
             moving |= strip.rank.step(dt);
             moving |= strip.far.0.step(dt) | strip.far.1.step(dt);
@@ -573,6 +579,9 @@ impl Scene {
                 moving |= strip.cam.step(dt);
             }
         }
+        // Fingers that stop fast ones let what is under them wake, which takes one more frame.
+        moving |= self.fingers_fly();
+        moving |= self.coast_arrives();
         for tile in self.lanes.list().iter().flat_map(|l| l.tiles()) {
             if let Some(anim) = self.tiles.get_mut(&tile.id) {
                 moving |= anim.step(dt);
@@ -628,8 +637,6 @@ impl Scene {
             || (!self.swipe.on_lanes() && !self.lane_pos.settled())
             || (!self.pinching && !self.overview.settled())
             || !self.far_scale.settled()
-            || !self.far_new.0.settled()
-            || !self.far_new.1.settled()
             || self.strips.iter().any(|(id, strip)| {
                 !strip.rank.settled()
                     || !strip.far.0.settled()

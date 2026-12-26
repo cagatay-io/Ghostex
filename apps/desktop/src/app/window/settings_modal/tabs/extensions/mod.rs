@@ -20,6 +20,7 @@ mod detail;
 mod download_failure;
 mod filter_bar;
 mod folder_install;
+mod gx_air_card;
 mod on_tab;
 pub(crate) mod page_tabs;
 mod remembered_form;
@@ -753,7 +754,7 @@ impl Render for ExtensionsTab {
         let tab_counts = self.page_tab_counts(cx);
         let bar = counts
             .any_section
-            .then(|| self.render_page_tabs(&p, &tab_counts, cx));
+            .then(|| self.render_page_tabs(&p, &tab_counts, window, cx));
         v_flex()
             .size_full()
             .children(bar)

@@ -121,7 +121,7 @@ pub(crate) enum SettingsTabId {
 /// User: "notifications under appearance makes 0 sense, same for hotkeys. please adjust the headings for the sections in the sidebar of the settings and move settings around so things make full sense". Q2510 (arrangement A, "Each heading names its pages"): Updates and Interface stand on top with no label; Working (Chat, Sidebar & Sessions, Terminal, Files & Links, Projects), Keyboard & voice (Hotkeys, Dictation, Voice Agent), Agents & accounts (Agents, Accounts, Autopilot, Secrets, Integrations), Connections (Remote, Sync, Collab) and System (Notifications, Power & Sleep, Security, About). Extensions and the pages that fold under it are unchanged, and no page is renamed, split or merged. Every page keeps its own show/hide rule; a group whose pages are all hidden shows no label. Supersedes the six groups of 2026-11-08 (Q1770: Working, Appearance, Voice, Agents & accounts, Connections, Privacy & system) and Q1771's Updates alone on top.
 ///
 /// CDXC:Settings 2026-12-02 DECISION:
-/// User (Q5668 = icon-rail, Q5669 = inside-extensions, for 12.8): the single scrolling sidebar is replaced by two columns: a narrow icon rail (64px) with one neutral icon and short label for each of the eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) beside a sub-page list showing the selected group's pages with full labels under the group's heading. About joins General (Updates, Experience, About); Extensions lists the Extensions page first followed flatly by each enabled extension's page (Workspaces, Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration, Debugging) with the Installed fold removed. Empty groups (from search, Experience/Power User Flags or disabled extensions) hide their icon. Supersedes the single-column labelled rail of 2026-11-11 and the Installed fold of 2026-10-27. The General group and the Keys label are superseded by 2026-12-05 below.
+/// User (Q5668 = icon-rail, Q5669 = inside-extensions, for 12.8): the single scrolling sidebar is replaced by two columns: a narrow icon rail (64px) with one neutral icon and short label for each of the eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) beside a sub-page list showing the selected group's pages with full labels (its heading is gone since 2026-12-26, CDXC:Settings at `rail_columns` in rail.rs). About joins General (Updates, Experience, About); Extensions lists the Extensions page first followed flatly by each enabled extension's page (Workspaces, Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration, Debugging) with the Installed fold removed. Empty groups (from search, Experience/Power User Flags or disabled extensions) hide their icon. Supersedes the single-column labelled rail of 2026-11-11 and the Installed fold of 2026-10-27. The General group and the Keys label are superseded by 2026-12-05 below.
 ///
 /// CDXC:Settings 2026-12-05 DECISION:
 /// User: "please make these 3 appear without being under a tag in the sidebar. make about appear bottom of the main settings sidebar rail ... i just dont want general to have these 3 basically, they should be outside on the main rail directly instead", and "doesn't make sense we have the voice agent and dictation under 'keys' call them input instead please". The General group is gone: Updates (with its count) and Experience stand on the icon rail by themselves at the top, where General was, and About stands alone at the rail's bottom; picking one opens its page with no page list beside it. The Keys group (Hotkeys, Dictation, Voice Agent) is called Input, on the rail and as its heading. Page ids are unchanged, so saved navigation and deep links keep working. Supersedes the General group and the Keys / Keyboard & voice labels of 2026-12-02.
@@ -226,7 +226,7 @@ impl RailTier {
         }
     }
 
-    /// The full heading shown at the top of the group's sub-page list.
+    /// The group's full name, which screen readers hear for its rail button and its page list.
     pub(crate) fn title(self) -> &'static str {
         match self {
             RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
@@ -705,7 +705,9 @@ impl SettingsTabId {
             SettingsTabId::BackgroundModel => "modals/settings/bolt.svg",
             SettingsTabId::MediaGen => "modals/settings/photo.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
-            SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
+            SettingsTabId::Coordinators => {
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH
+            }
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
@@ -812,6 +814,10 @@ pub(crate) struct SettingsOpenRequest {
     /// The store behind the page the app draws for Devices, not the Settings window's own: it
     /// never saves which page Settings reopens on.
     pub(crate) drawn_by_app: bool,
+    /// The simple settings of Gx Air (settings_modal/air/), set by the host.
+    pub(crate) air: bool,
+    /// Permissions asks for Skip permissions as it opens: Gx Air's "Ask me before anything big".
+    pub(crate) ask_to_skip: bool,
     /// The preview binary's state name, for page states no open message reaches (an open
     /// dialog, an expanded row, a scripted interaction). Always `None` in the app.
     pub(crate) preview_state: Option<String>,
@@ -908,6 +914,8 @@ impl SettingsOpenRequest {
             gxserver_rpc_available: false,
             read_aloud_voices: Vec::new(),
             drawn_by_app: false,
+            air: false,
+            ask_to_skip: false,
             preview_state: None,
         }
     }
@@ -935,6 +943,24 @@ impl SettingsOpenRequest {
                 .initial_remote_section
                 .as_ref()
                 .map(|_| SettingsTabId::Remote))
+    }
+
+    /// Opens Gx Air's simple settings, on General unless a page is named.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn show_air(&mut self) {
+        self.air = true;
+        let named = self.initial_tab.is_some()
+            || self.initial_section.is_some()
+            || self.initial_sidebar_tags_action.is_some()
+            || self.devices_page().is_some();
+        if !named {
+            self.initial_tab = Some(super::air::GENERAL);
+        }
+    }
+
+    /// Whether this Settings never changes where the next one opens.
+    pub(crate) fn leaves_no_memory(&self) -> bool {
+        self.drawn_by_app || self.air
     }
 
     /// `initialTab` as the React modal saw it (Chat, the old `settings` page, when nothing named one).
@@ -1049,6 +1075,8 @@ pub(crate) enum SettingsModalCommand {
     OpenThemeEditor,
     /// Closes the floating Theme Editor and opens Settings > Themes (Q4386).
     OpenThemeSettings,
+    /// From Gx Air's settings.
+    SwitchToGxMax,
     /// A sign-in the Accounts page started finished after the page closed: show Settings at
     /// Accounts (`tabs/accounts/sign_in_watch.rs`).
     OpenAccounts,

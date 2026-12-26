@@ -18,11 +18,17 @@ use gpui::relative;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
-use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:SessionChat 2026-09-21 WHY:
@@ -181,7 +187,7 @@ impl GhostexGpuiApp {
                 .min_h_0()
                 .items_center()
                 .justify_center()
-                .bg(glass_clear(gpui_session_chat_background_color()))
+                .bg(self.pane_fill(gpui_session_chat_background_color()))
                 .child(
                     v_flex()
                         .max_w(px(WORKSPACE_STATE_PLACEHOLDER_MAX_WIDTH))
@@ -303,7 +309,7 @@ impl GhostexGpuiApp {
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .bg(glass_clear(gpui_session_chat_background_color()))
+            .bg(self.pane_fill(gpui_session_chat_background_color()))
             /*
             CDXC:FocusRouting 2026-09-17 WHY:
             The native chat composer stops mouse-down propagation, so a bubble-phase listener here never sees a click on the composer itself.

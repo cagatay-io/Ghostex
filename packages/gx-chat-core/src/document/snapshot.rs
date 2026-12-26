@@ -105,6 +105,19 @@ pub struct Document {
     pub final_ids: Vec<String>,
     /// The published pages (`ghostex show`) whose answers arrived, so their cards read Answered.
     pub answered_pages: Vec<String>,
+    /// When each of [`answered_pages`](Self::answered_pages) was answered, by page id: the words left
+    /// of "Answered" on its card and the full time over them (`{label, title}`, as under a message;
+    /// `transcript::page_answers::answered_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_answered_at: BTreeMap<String, Value>,
+    /// When each page that still waits, or that asks nothing, was sent, by page id, worded the same
+    /// way for its card (`transcript::page_answers::sent_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_sent_at: BTreeMap<String, Value>,
+    /// Where the reader's answer to a page is, by page id, `sent` or `takenBack`: its card's menu
+    /// offers Take back answer or Put answer back (`extras::page_menu::answers_of`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_answer: BTreeMap<String, String>,
     /// The forms and pages whose answers card is the next row after the reply asking them, so
     /// their own Answered line is left out (`transcript::page_answers::answers_below`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -208,10 +221,6 @@ pub struct Document {
     /// Family d.
     #[serde(default)]
     pub saved_draft_pill: Option<super::panels::SavedDraftPill>,
-    /// The "Option + Enter to compact then send" hint on a Codex chat idle for over 30 minutes, pinned
-    /// at the left of the pill strip, or absent (`composer::compact_hint`). Family d.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_hint: Option<super::panels::CompactHint>,
     /// The Ask-on-Enter compact-before-sending offer (`composer::compact_prompt`), present when
     /// the chat is long and its prompt cache has expired. Family d.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -248,6 +257,9 @@ pub struct Document {
 
     // ---- questions and notices -------------------------------------------
     pub question_card: QuestionCard,
+    /// The card a safety check's stop leaves above the chat box (`questions/model_switch.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_stop: Option<crate::questions::model_switch::SafetyStop>,
     pub async_questions: AsyncQuestions,
     /// The question forms (```questions blocks) by id, with the reader's picks or the sent answers
     /// (`questions/forms.rs`); the transcript's Markdown names each by id where it is drawn.
@@ -256,7 +268,7 @@ pub struct Document {
     /// (`questions/resource_modal.rs`); a form's picks are in `questionForms` under its id.
     #[serde(default)]
     pub resource_modal: Value,
-    /// The Previous question pill and the jumps to a question (`questions/open_questions.rs`).
+    /// The Previous question pill and the jumps to a question (`questions/open_questions/`).
     #[serde(default)]
     pub open_questions: crate::questions::open_questions::OpenQuestions,
     pub notice_visible: bool,
@@ -359,7 +371,7 @@ pub struct Document {
     pub side_chats_panel: Tri<Value>,
     /// A side chat's own bar (`{ parentSessionId, parentTitle }`), or `null`. Family f.
     pub side_chat_of: Tri<Value>,
-    /// The private secret request cards above the composer (`extras::secret_requests::project`),
+    /// The private secret request cards, on top of the Inbox's Pings (`extras::secret_requests::project`),
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
     pub can_attach_secret: Tri<bool>,
@@ -436,7 +448,7 @@ pub struct Document {
     #[serde(default)]
     pub where_pill: Value,
     /// The Boosts (`extras/boosts.rs`): the strip's Boost pill and its menu, every Boost with its
-    /// prompt, the open prompt editor and the one-time hint; `null` while gxserver has none.
+    /// prompt and the open prompt editor; `null` while gxserver has none.
     /// Family f.
     #[serde(default)]
     pub boosts: Value,

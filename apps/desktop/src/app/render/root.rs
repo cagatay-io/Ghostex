@@ -222,6 +222,7 @@ impl Render for GhostexGpuiApp {
         self.main_window_handle = Some(gpui::Window::window_handle(window));
         // The side panel's own window follows the project on screen (app/side_panel_window/).
         self.sync_side_panel_window(cx);
+        self.gx_air_show_one_chat(cx);
         self.sync_browser_tab_window(cx);
         self.note_screen_for_crash_report();
         // The Focus Sidebar hotkey's entry ends at once when its sidebar is no longer drawn.
@@ -236,9 +237,15 @@ impl Render for GhostexGpuiApp {
         self.sync_main_window_glass(window, cx);
         crate::app::window::frosted_host::sync_frosted_tooltip_presenter(window, cx);
         crate::app::render::terminal_agent_action_bar::drop_unseen_terminal_bar_hosts(window, cx);
-        self.native_docs_drop_unseen_drawer(cx);
-        self.native_docs_drop_unseen_format_bar(cx);
-        self.native_docs_drop_unseen_notes_windows(cx);
+        #[cfg(not(ghostex_web))]
+        let files_in_pane = self.files_pane_on_screen();
+        #[cfg(ghostex_web)]
+        let files_in_pane = false;
+        if !files_in_pane {
+            self.native_docs_drop_unseen_drawer(cx);
+            self.native_docs_drop_unseen_format_bar(cx);
+            self.native_docs_drop_unseen_notes_windows(cx);
+        }
         self.main_window_display_id = window.display(cx).map(|display| display.id());
         self.background_page_frame = Some((
             self.background_browser_page_bounds(window),
@@ -264,10 +271,8 @@ impl Render for GhostexGpuiApp {
         CDXC:Sidebar 2026-06-26-23:35:
         Sidebar layout is normal sibling order, never overlays or hit-test rerouting: expanded is sidebar/divider/workspace, and collapsed mode removes sidebar/divider while preserving the saved expanded width.
         */
-        self.sidebar_width = clamp_sidebar_width(
-            self.sidebar_width,
-            current_sidebar_max_width(window, self.active_mode),
-        );
+        self.sidebar_width =
+            clamp_sidebar_width(self.sidebar_wanted_width(), self.sidebar_max_width(window));
         // Before anything lays out from the sidebar: a window too narrow for it beside an open view
         // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
         self.sync_sidebar_hidden_for_narrow_window(window, cx);
@@ -307,7 +312,7 @@ impl Render for GhostexGpuiApp {
         self.note_sidebar_leaves_column(cx);
         let sidebar_in_column =
             self.sidebar_closes_to_column() && (sidebar_frame.animating || !sidebar_chrome_visible);
-        let rail = self.render_sidebar_rail(window, cx);
+        let rail = (!self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
         let card_left_gutter = self.work_area_gutter_now();
         // The card steps around the macOS lights while its edge is left of theirs.
         let card_notch = self.work_area_card_notch();
@@ -652,7 +657,9 @@ impl Render for GhostexGpuiApp {
                         if window_glass_active() {
                             row.bg(window_body_row_background())
                         } else {
-                            row.bg(work_area_frame_gutter_fill())
+                            row.bg(self
+                                .gx_air_sidebar_ground()
+                                .unwrap_or_else(work_area_frame_gutter_fill))
                         }
                     })
                     // The work area frame's gutter runs above the sidebar too, so the sidebar's
@@ -670,7 +677,7 @@ impl Render for GhostexGpuiApp {
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
-                    .child(rail)
+                    .children(rail)
                     .when(sidebar_in_column, |this| {
                         this.child(self.render_sidebar_with_column(sidebar_frame, window, cx))
                     })
@@ -792,7 +799,10 @@ impl Render for GhostexGpuiApp {
                                     _ if terminal_glass_cutout_active() => {
                                         this.child(workspace_column_glass_tint())
                                     }
-                                    _ => this.bg(workspace_column_background()),
+                                    _ => match self.gx_air_chat_ground() {
+                                        Some(ground) => this.bg(ground),
+                                        None => this.bg(workspace_column_background()),
+                                    },
                                 }
                                 })
                                 .child(self.render_workspace_with_command_pane(window, cx))
@@ -827,7 +837,8 @@ impl Render for GhostexGpuiApp {
                                 .pr(margin)
                                 .pb(margin)
                                 .pl(left)
-                                .child(crate::app::element::work_area_frame_card(card)),
+                                .child(crate::app::element::work_area_frame_card(card))
+                                .children(self.render_gx_air_page(window, cx)),
                         )
                         // The tab keeps the rail's colour with a floating panel open too, which steps
                         // around it (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab`).

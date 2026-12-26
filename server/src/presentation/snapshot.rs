@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -106,6 +106,10 @@ impl CachedPresentationSnapshot {
         )
     }
 
+    pub(crate) fn revision(&self) -> i64 {
+        self.revision
+    }
+
     pub(crate) fn ws_event(
         &self,
         server_id: &str,
@@ -166,6 +170,8 @@ fn build_presentation_snapshot_ws_event(
 
 struct SnapshotCacheEntry {
     key: PresentationSnapshotCacheKey,
+    /// The `SnapshotBuildTurn` that built it.
+    build: u64,
     cached_at: Instant,
     entry: Arc<CachedPresentationSnapshot>,
 }
@@ -244,7 +250,90 @@ pub(crate) fn get_cached_presentation_snapshot(
     hit
 }
 
+#[derive(Default)]
+struct SnapshotBuilds {
+    started: u64,
+    running: bool,
+}
+
+fn snapshot_builds() -> &'static (Mutex<SnapshotBuilds>, Condvar) {
+    static BUILDS: OnceLock<(Mutex<SnapshotBuilds>, Condvar)> = OnceLock::new();
+    BUILDS.get_or_init(Default::default)
+}
+
+/// The right to build the full snapshot, held by one caller at a time and given back on drop.
+pub(crate) struct SnapshotBuildTurn {
+    build: u64,
+}
+
+impl Drop for SnapshotBuildTurn {
+    fn drop(&mut self) {
+        let (builds, finished) = snapshot_builds();
+        builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .running = false;
+        finished.notify_all();
+    }
+}
+
+pub(crate) enum SnapshotBuild {
+    Mine(SnapshotBuildTurn),
+    Shared(Arc<CachedPresentationSnapshot>),
+}
+
+/// CDXC:StateSync 2026-12-26 WHY:
+/// Any write to the database changes the cache key, so with many agents at work nearly every
+/// reader missed the cache and built the whole list itself, one after another. A reader may share
+/// a list whose build started after it asked: that build saw everything the reader could have
+/// expected to see, its own writes included. So a burst of readers costs at most two builds,
+/// and nobody gets an older list than if they had built it themselves.
+///
+/// The builder must not take the presentation event sequencer: subscribers wait here holding it.
+pub(crate) fn join_presentation_snapshot_build(db_path: &str, server_id: &str) -> SnapshotBuild {
+    let (builds, finished) = snapshot_builds();
+    let mut state = builds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let asked_after = state.started;
+    loop {
+        if state.started > asked_after {
+            if let Some(shared) = snapshot_built_after(db_path, server_id, asked_after) {
+                return SnapshotBuild::Shared(shared);
+            }
+        }
+        if !state.running {
+            state.running = true;
+            state.started += 1;
+            return SnapshotBuild::Mine(SnapshotBuildTurn {
+                build: state.started,
+            });
+        }
+        state = finished
+            .wait(state)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
+fn snapshot_built_after(
+    db_path: &str,
+    server_id: &str,
+    asked_after: u64,
+) -> Option<Arc<CachedPresentationSnapshot>> {
+    let cache = snapshot_cache().lock().ok()?;
+    cache
+        .entries
+        .iter()
+        .find(|item| {
+            item.build > asked_after
+                && item.key.db_path == db_path
+                && item.key.server_id == server_id
+        })
+        .map(|item| Arc::clone(&item.entry))
+}
+
 pub(crate) fn put_cached_presentation_snapshot(
+    turn: &SnapshotBuildTurn,
     key: PresentationSnapshotCacheKey,
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
@@ -269,6 +358,7 @@ pub(crate) fn put_cached_presentation_snapshot(
         }
         cache.entries.push_back(SnapshotCacheEntry {
             key,
+            build: turn.build,
             cached_at: now,
             entry: Arc::clone(&entry),
         });
@@ -414,6 +504,7 @@ pub fn read_presentation_snapshot(
     insert_sidebar_spaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_workspaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_spaces_enabled_presentation_payload(&mut snapshot, sidebar_spaces_enabled);
+    insert_manual_session_order_presentation_payload(&mut snapshot, db)?;
     insert_custom_session_tags_presentation_payload(&mut snapshot, db)?;
     Ok(snapshot)
 }
@@ -605,7 +696,7 @@ pub fn list_previous_sessions_with_chat_matches(
     let threads = crate::coordinators::ThreadSessions::read(db);
     let is_hidden_thread = |session: &Value| {
         string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
-            && (threads.contains(session) || crate::flow_agent::is_flow_chat(session))
+            && (threads.left_out_of_search(session) || crate::flow_agent::is_flow_chat(session))
     };
     let hidden_keys = sessions
         .iter()
@@ -677,6 +768,85 @@ pub fn list_previous_sessions_with_chat_matches(
         );
     }
     Ok(result)
+}
+
+/// Whether a chat from outside Ghostex still has the folder and the transcript it needs to open.
+fn outside_chat_opens(session: &Value) -> bool {
+    let path = |pointer: &str| session.pointer(pointer).and_then(Value::as_str);
+    path("/cwd").is_some_and(|path| std::path::Path::new(path).is_dir())
+        && path("/runtimeSettings/agentSessionPath")
+            .is_some_and(|path| std::path::Path::new(path).is_file())
+}
+
+/// Every closed chat Previous Sessions lists, newest first, as the rows of `/api/readSearchNames`
+/// (search_names.rs).
+pub(crate) fn closed_chat_names(
+    db: &Connection,
+    server_id: &str,
+    outside_chats: bool,
+) -> Result<Vec<Value>, DomainStateError> {
+    let repository = DomainRepository::new(db, server_id);
+    let sessions = repository.list_session_search_rows()?;
+    let families = SessionForkFamilies::build(&sessions);
+    let threads = crate::coordinators::ThreadSessions::read(db);
+    repository.try_with_project_metadata(|projects| {
+        let projects_by_id = search_projects_by_id(projects);
+        let mut named: Vec<(String, Value)> = sessions
+            .iter()
+            .filter(|session| {
+                is_previous_session_history_candidate(session)
+                    && (outside_chats || !crate::agent_data_access::is_imported_session(session))
+                    && !threads.left_out_of_search(session)
+                    && !crate::flow_agent::is_flow_chat(session)
+            })
+            .filter_map(|session| {
+                let session_id = string_field(session, "sessionId")?;
+                if families.is_superseded(&session_id) {
+                    return None;
+                }
+                let project = projects_by_id
+                    .get(&session.get("projectId").and_then(Value::as_str))
+                    .copied();
+                let titles = project_session_title(session);
+                let title = ["displayTitle", "primaryTitle", "title"]
+                    .into_iter()
+                    .find_map(|key| {
+                        titles
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .filter(|title| !title.trim().is_empty())
+                            .map(str::to_string)
+                    })
+                    .or_else(|| string_field(session, "title"))?;
+                let closed_at = previous_session_closed_at(session);
+                let row = json!([
+                    session["projectId"],
+                    session_id,
+                    title,
+                    closed_at,
+                    session_agent_icon(project, session)
+                        .or_else(|| string_field(session, "agentId"))
+                        .unwrap_or_default(),
+                    project
+                        .and_then(|project| string_field(project, "name"))
+                        .unwrap_or_default(),
+                    match crate::agent_data_access::is_imported_session(session) {
+                        false => 0,
+                        true if outside_chat_opens(session) => 1,
+                        true => 2,
+                    },
+                    session
+                        .get("sessionTag")
+                        .and_then(Value::as_str)
+                        .filter(|tag| !tag.is_empty())
+                        .unwrap_or(if is_favorite(session) { "favorite" } else { "" }),
+                ]);
+                Some((closed_at, row))
+            })
+            .collect();
+        named.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(named.into_iter().map(|(_, row)| row).collect())
+    })
 }
 
 pub fn build_presentation_project_delta(

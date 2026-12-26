@@ -17,10 +17,18 @@ use std::time::Duration;
 
 use super::place::WebPlace;
 use crate::app::consts::*;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::render::agents_workspace_layout::AgentsWorkspaceLayout;
 use crate::app::render::resize_rail::*;
-use crate::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The work area's main column: the sessions, or Claude's or Grok's page while it is on.
@@ -153,7 +161,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(self.pane_fill(workspace_nested_background()));
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()
@@ -206,7 +214,11 @@ impl GhostexGpuiApp {
         layout: AgentsWorkspaceLayout,
         window: &Window,
     ) -> AnyElement {
-        let outer_rail_edges = self.main_workspace_outer_rail_edges(window);
+        let outer_rail_edges = RailFacingEdges {
+            // Gx Air draws no line between its header and the page.
+            top: self.gx_air_on(),
+            ..self.main_workspace_outer_rail_edges(window)
+        };
         let rail_edges = match layout {
             AgentsWorkspaceLayout::Column { .. } => RailFacingEdges {
                 right: true,
@@ -219,7 +231,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(self.pane_fill(workspace_nested_background()));
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()
@@ -297,7 +309,9 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.reload_titlebar_view(mode, window, cx);
+                    this.in_web_place(place, cx, |this, cx| {
+                        this.reload_titlebar_view(mode, window, cx)
+                    });
                 }),
             )
             .managed_discrete_tooltip_with_placement(

@@ -1,6 +1,19 @@
 use super::account_readings::{borrows_readings, meter_reading, readable};
 use super::account_tile::{TileFill, TileNumber, TileWord, reset_worth_showing, tile_fill};
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::titlebar_panels::*;
+#[cfg(target_os = "windows")]
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement as _;

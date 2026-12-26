@@ -35,7 +35,7 @@ use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
 use super::view::{
-    GroupCore, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
+    GroupCore, GroupView, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
 };
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
@@ -144,6 +144,8 @@ struct CacheState {
     next_row_id: u64,
     groups: BTreeMap<String, CachedGroup>,
     view: SidebarView,
+    /// What the list leaves out (`left_out`).
+    left_out: Vec<GroupView>,
     next_deadline_ms: Option<u64>,
     machine_loaded: bool,
     /// The badge counts of every machine tab, kept until that machine's rows move. The selected
@@ -165,8 +167,6 @@ pub struct SidebarViewModel {
     state: Option<CacheState>,
     /// Builds the groups and stops there: no machine tabs and no list (see [`Self::groups_only`]).
     groups_only: bool,
-    /// Ghostex Flow's lanes, while the window lists them (`lanes.rs`).
-    pub(super) lanes: Option<super::lanes::LaneList>,
 }
 
 impl SidebarViewModel {
@@ -196,6 +196,12 @@ impl SidebarViewModel {
         }
     }
 
+    /// The projects the list leaves out, as it would have them: hidden by the user, or without a
+    /// session. They are no part of [`Self::view`], so a chat of one never draws the list again.
+    pub fn left_out(&self) -> &[GroupView] {
+        self.state.as_ref().map_or(&[], |state| &state.left_out)
+    }
+
     /// What each project is called where the chats' places are saved, by its group, in every Space.
     pub(crate) fn project_lane_keys(
         &self,
@@ -210,13 +216,6 @@ impl SidebarViewModel {
             })
             .unwrap_or_default()
     }
-
-    /// The projects chats can be put with, in every Space, in the list's order.
-    pub(crate) fn placeable(&self) -> &[super::placed_chats::NamedProject] {
-        let state = self.state.as_ref();
-        state.map_or(&[], |state| state.placeable.as_slice())
-    }
-
     /// The group a row is in, in whichever Space, and the row.
     pub(crate) fn group_of_row(&self, sidebar_session_id: &str) -> Option<(&str, &SessionRow)> {
         let groups = &self.state.as_ref()?.groups;
@@ -225,6 +224,11 @@ impl SidebarViewModel {
             let found = rows.find(|known| known.row.sidebar_session_id == sidebar_session_id)?;
             Some((group_id.as_str(), &*found.row))
         })
+    }
+
+    /// What the list calls a group.
+    pub fn group_title(&self, group_id: &str) -> Option<&str> {
+        Some(self.built_core(group_id)?.title.as_str())
     }
 
     pub(crate) fn built_core(&self, group_id: &str) -> Option<&GroupCore> {
@@ -320,10 +324,8 @@ impl SidebarViewModel {
     /// (drop_landing.rs).
     pub(super) fn cached_group(&self, group_id: &str) -> Option<(&GroupBuild, &SidebarInputs)> {
         let state = self.state.as_ref()?;
-        match state.groups.get(group_id) {
-            Some(cached) => Some((&cached.build, &state.inputs)),
-            None => self.cached_lane(group_id),
-        }
+        let cached = state.groups.get(group_id)?;
+        Some((&cached.build, &state.inputs))
     }
 
     /// Every built group, for finding the row a cross-group drop carries.
@@ -331,7 +333,6 @@ impl SidebarViewModel {
         self.state
             .iter()
             .flat_map(|state| state.groups.values().map(|cached| &cached.build))
-            .chain(self.cached_lanes())
     }
 
     /// The next host time at which a row moves on its own (a new session stops leading the list, a
@@ -633,6 +634,7 @@ impl SidebarViewModel {
             next_row_id,
             groups: BTreeMap::new(),
             view: SidebarView::default(),
+            left_out: Vec::new(),
             next_deadline_ms: None,
             machine_loaded,
             machine_summaries: BTreeMap::new(),
@@ -1021,7 +1023,7 @@ impl SidebarViewModel {
         let spaces = merged_documents
             .0
             .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
-        state.view = assemble(AssembleInput {
+        (state.view, state.left_out) = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
             placed: &placed,
@@ -1469,6 +1471,8 @@ pub(super) fn project_context(
         title: project.title.clone(),
         path: project.path.clone().unwrap_or_default(),
         icon_data_url: overlay.and_then(|overlay| overlay.icon_data_url.clone()),
+        icon_tile: overlay.and_then(|overlay| overlay.icon_tile.clone()),
+        ghost_color: overlay.and_then(|overlay| overlay.ghost_color.clone()),
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),

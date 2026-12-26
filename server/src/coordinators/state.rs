@@ -2,6 +2,7 @@
 //! Threads panel and `ghostex coordinator status`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -263,7 +264,7 @@ pub fn classify_thread_session(
 /// True when a running thread waits only because its hooks left it in attention: no turn-complete
 /// or manual-unread source, no stored card, no question, no screen reading and no usage limit.
 /// That is the "waiting for someone to look at its screen" fallback (`waiting_report_prompt` in
-/// server/src/server/coordinator_runtime.rs), which `thread_needs_user_approval` counts as an
+/// server/src/server/coordinator_runtime/), which `thread_needs_user_approval` counts as an
 /// approval.
 pub fn waits_only_on_bare_attention(session: &Value) -> bool {
     effective_lifecycle_state(session) == "running"
@@ -321,12 +322,13 @@ pub fn thread_needs_user_approval(session: &Value) -> bool {
     }
     if let Some(prompt) = session_chat_prompt_setting(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(|_| !crate::model_switch_question::writes_summary(session))
     {
         // A Connectors card asks as a question, but only the user may grant it. Check stored
         // approvals ahead of advisory screen notices (usage limits, questions, exited agents) so
         // a lingering banner never masks a live hook approval or Connectors card.
         if matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(&prompt)
+            || super::is_users_card(&prompt)
         {
             return true;
         }
@@ -392,12 +394,13 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
         });
     }
     let stored_prompt = session_chat_prompt_setting(session)
-        .and_then(|stored| parse_stored_session_chat_prompt(&stored));
+        .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(|_| !crate::model_switch_question::writes_summary(session));
     // Live stored approvals and Connectors cards take precedence over advisory screen waits
     // (lingering usage-limit banners, screen questions, exited notices).
     if let Some(prompt) = stored_prompt.as_ref().filter(|prompt| {
         matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(prompt)
+            || super::is_users_card(prompt)
     }) {
         return Some(ThreadWaitInfo {
             kind: ThreadWaitKind::Approval,
@@ -608,6 +611,9 @@ fn session_usage_limit_info(
 }
 
 fn short_prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
+    if let Some(title) = crate::model_switch_question::card_title(prompt) {
+        return title.to_string();
+    }
     match prompt {
         SessionChatInteractivePrompt::Approval { tool, summary, .. } => match summary {
             Some(summary) if !summary.trim().is_empty() => {
@@ -663,7 +669,11 @@ pub fn thread_prompt(session: &Value) -> Option<ThreadPrompt> {
 
 /// One line per question (with its options), or the approval and what it is for.
 pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
-    match prompt {
+    // A safety check's card says what happened in its title and what to do in its question.
+    let title = crate::model_switch_question::card_title(prompt)
+        .map(|title| format!("{title}.\n"))
+        .unwrap_or_default();
+    let summary = match prompt {
         SessionChatInteractivePrompt::Question { questions, .. } => questions
             .iter()
             .map(|question| {
@@ -698,7 +708,8 @@ pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
             }
             _ => format!("Approval for {}", visible(tool)),
         },
-    }
+    };
+    format!("{title}{summary}")
 }
 
 /// `text` with its hidden, direction-changing and control characters written out as markers.
@@ -707,7 +718,7 @@ fn visible(text: &str) -> String {
 }
 
 /// What the chat last read off a thread's screen that only a person can answer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadScreenWait {
     prompt: ThreadPrompt,
     /// Structured wait category for work items, the dock, and the Work panel.
@@ -956,7 +967,7 @@ impl ThreadScreenWait {
         let prompt = prompt?;
         let summary = prompt_summary(prompt);
         let approval = matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(prompt);
+            || super::is_users_card(prompt);
         Some(Self {
             prompt: ThreadPrompt {
                 key: format!("screen:{}", stored_prompt_key(&summary)),
@@ -1084,16 +1095,26 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
 
 /// CDXC:Coordinators 2026-10-06 WHY:
 /// Empryo has no hook for a question or an approval: the PreToolUse of the tool that asks leaves its hooks at working while its choice panel waits, so its thread never showed as waiting. The supervisor records what the chat's cached screen reading shows for every running thread each tick, and every surface (its reports, the Threads panel, `ghostex coordinator status`, the sidebar's crew count) classifies from that record. While hooks say working only a question or a permission prompt counts (Claude's own permission prompt moves its hooks to attention, so Claude and Codex threads read as before); any other blocking screen counts once hooks stop saying working. The record is rebuilt from the cache every tick, and the cache is re-read when the screen changes and after an answer, so an answered question leaves with the next tick.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`refresh_thread_screen_waits`), server/src/session_chat_empryo_question.rs (the panel reading).
+/// SEE-ALSO: server/src/server/coordinator_runtime/empryo.rs (`refresh_thread_screen_waits`), server/src/session_chat_empryo_question.rs (the panel reading).
 fn thread_screen_waits() -> &'static Mutex<HashMap<SessionKey, ThreadScreenWait>> {
     static WAITS: OnceLock<Mutex<HashMap<SessionKey, ThreadScreenWait>>> = OnceLock::new();
     WAITS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static THREAD_SCREEN_WAITS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when the supervisor's thread screen-wait table actually changes.
+pub fn thread_screen_waits_generation() -> u64 {
+    THREAD_SCREEN_WAITS_GEN.load(Ordering::Acquire)
+}
+
 /// Replaces every thread's screen wait with the supervisor's latest reading.
 pub fn replace_thread_screen_waits(waits: HashMap<SessionKey, ThreadScreenWait>) {
     if let Ok(mut current) = thread_screen_waits().lock() {
-        *current = waits;
+        if *current != waits {
+            *current = waits;
+            THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
+        }
     }
 }
 

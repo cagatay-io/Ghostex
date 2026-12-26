@@ -98,8 +98,8 @@ pub(crate) fn project_presentation_project_with_mounts(
     Two states only: a data URL, or an absent key for a project that has not been
     probed yet, has no discoverable icon, or is served by an older daemon. It is
     deliberately SEPARATE from the client-side `iconDataUrl` overlay (the icon a
-    user attached by hand) so the client can RANK the two: an uploaded image
-    outranks this, and this outranks a typed Tabler glyph.
+    user attached by hand) so the client can RANK the two: whatever the user chose
+    in Edit Project (a picture, an icon or the letter) outranks this.
     */
     insert_present_value(
         &mut output,
@@ -315,12 +315,21 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         crate::session_chat_async_questions::pending_question_count(session)
             + crate::session_chat_open_questions::open_question_count(session)
             + crate::session_needs_you::open_count(session);
+    // What only the user may allow (owner_asks/), whether or not the agent runs: work stopped on it.
+    let owner_asks = if allow_local_lookups {
+        crate::owner_asks::count_in(&(
+            string_field(session, "projectId").unwrap_or_default(),
+            string_field(session, "sessionId").unwrap_or_default(),
+        ))
+    } else {
+        0
+    };
     output.insert(
         "pendingQuestionCount".to_string(),
-        Value::from(if lifecycle_state == "running" {
-            unanswered_question_count
-        } else {
-            0
+        Value::from(match lifecycle_state.as_str() {
+            "running" => unanswered_question_count + owner_asks,
+            "sleeping" => owner_asks,
+            _ => 0,
         }),
     );
     // Present only while true, like a daemon that predates it (CDXC:SessionStatus 2026-10-27 in
@@ -381,7 +390,9 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         );
     }
     // Present only while true (CDXC:SessionStatus 2026-10-31 in server/src/session_approval.rs).
-    if crate::session_approval::session_awaits_answer(session) {
+    if crate::session_approval::session_awaits_answer(session)
+        && !crate::model_switch_question::writes_summary(session)
+    {
         output.insert("awaitingAnswer".to_string(), Value::Bool(true));
     }
     insert_optional_string(
@@ -647,6 +658,14 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         &mut output,
         "sidebarOrderAt",
         read_runtime_text(session, crate::domain::repository::SIDEBAR_ORDER_AT_KEY),
+    );
+    insert_optional_string(
+        &mut output,
+        "lastUserMessageAt",
+        read_runtime_text(
+            session,
+            crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY,
+        ),
     );
     insert_optional_string(&mut output, "snoozedAt", string_field(session, "snoozedAt"));
     insert_optional_string(

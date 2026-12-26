@@ -4,9 +4,17 @@
 // just the macOS-only shims that first introduced the import.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::notifications::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::workspace_terminal_actions::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+#[cfg(target_os = "macos")]
+use crate::ghostty_vt;
 
 impl GhostexGpuiApp {
     pub(crate) fn receive_sidebar_workspace_terminal_rename_command_payload(

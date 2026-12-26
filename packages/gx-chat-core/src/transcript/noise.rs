@@ -1013,6 +1013,7 @@ pub fn is_setting_status(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
         && (crate::transcript::model_change::model_change_label(message).is_some()
+            || crate::transcript::helper_stops::helper_stop_label(message).is_some()
             || setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some())
 }
 
@@ -1060,6 +1061,9 @@ pub fn may_suppress_turn(role: &ChatRole) -> bool {
 
 /// Which marker, status row, or nothing a turn renders as.
 pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn> {
+    if crate::transcript::published_pages::is_asked_place(message) {
+        return Some(SuppressedTurn::Hidden);
+    }
     if !may_suppress_turn(&message.role) {
         return None;
     }
@@ -1070,7 +1074,9 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
             tone: Some(tone),
         });
     }
-    if let Some(label) = crate::transcript::model_change::model_change_label(message) {
+    if let Some(label) = crate::transcript::model_change::model_change_label(message)
+        .or_else(|| crate::transcript::helper_stops::helper_stop_label(message))
+    {
         return Some(SuppressedTurn::Status {
             label,
             tone: Some("neutral"),
@@ -1232,6 +1238,11 @@ fn command_setting_label(text: &str) -> Option<String> {
     fast_mode_set_by_command_output(text).map(|fast_mode| format!("Fast mode {fast_mode}"))
 }
 
+/// The model a "Set model to …" output names, or `None` for any other output.
+pub(crate) fn model_named_by_output(text: &str) -> Option<String> {
+    model_set_by_command_output(text).map(|output| shown_model_name(&output.model))
+}
+
 /// The model a "Set model to …" line names, as the chat box's model pill names it
 /// (`chat_model_name`).
 ///
@@ -1375,7 +1386,9 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
             "tone": tone,
         });
     }
-    if let Some(row) = crate::transcript::model_change::presentation(message) {
+    if let Some(row) = crate::transcript::model_change::presentation(message)
+        .or_else(|| crate::transcript::helper_stops::presentation(message))
+    {
         return row;
     }
     if kind == "collapsed" && label == INTERRUPTED_LABEL {

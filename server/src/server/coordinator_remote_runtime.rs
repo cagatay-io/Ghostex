@@ -5,7 +5,7 @@
 //!
 //! CDXC:RemoteMachines 2026-11-03 WHY:
 //! The other computer's gxserver cannot reach this one on its own (the desktop app's tunnel only goes out) and may predate threads on another computer, so this side watches: it reads the other computer's presentation snapshot, which every gxserver serves, and that computer's chat for the final message or the question. Nothing is installed or changed there, and a report is marked delivered only after the coordinator took it, as for local threads.
-//! SEE-ALSO: server/src/coordinators/remote_threads.rs (the link and bookkeeping), server/src/server/coordinator_runtime.rs (the same supervisor for local threads), server/src/connected_computers/ (how the other computer is reached).
+//! SEE-ALSO: server/src/coordinators/remote_threads.rs (the link and bookkeeping), server/src/server/coordinator_runtime/ (the same supervisor for local threads), server/src/connected_computers/ (how the other computer is reached).
 
 use super::*;
 use std::collections::BTreeMap;
@@ -28,6 +28,13 @@ const CARD_TICK: Duration = Duration::from_secs(1);
 /// the thread stayed out of work this long.
 const FINISH_STABILITY_MS: i64 = 4_000;
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// Force a full peer snapshot re-read after this long while any cached remote session is still
+/// `"working"`, so wall-clock title-spinner expiry on the peer cannot stay cached indefinitely.
+const WORKING_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 10_000;
+/// Bounded safety max-age for all cached peer snapshots (including idle ones), so wall-clock
+/// transitions such as `snoozedUntil` expiry or external DB edits on the peer can never remain
+/// stale indefinitely.
+const IDLE_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 60_000;
 
 /// What one pass saw of a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +137,7 @@ fn remote_session_agent(session: &Value) -> Option<&str> {
 /// GitHub #538: a computer on Ghostex 11.2.1 reads OpenCode's working only from its TUI plugin, which reports nothing while the TUI shows another page, so its row said idle and the coordinator here listed the thread as Finished for the 15 minutes it went on working. That computer's own fix (opencode_turn_activity.rs, which reports working from the service) needs it updated; until then this side checks the service's record through the chat before it reports such a thread finished. The check runs only on the pass that would report it, and an unreadable chat leaves the report as it was.
 ///
 /// CDXC:Coordinators 2026-12-24 WHY:
-/// Every agent's transcript is asked now, as the local supervisor asks it (`read_turn` in coordinator_runtime.rs): a Claude thread whose status left "working" in the middle of a long command was reported as finished. A turn that was cut off never ends in its transcript, so for the others this holds a report back for one idle round only.
+/// Every agent's transcript is asked now, as the local supervisor asks it (`read_turn` in coordinator_runtime/turn_reading.rs): a Claude thread whose status left "working" in the middle of a long command was reported as finished. A turn that was cut off never ends in its transcript, so for the others this holds a report back for one idle round only.
 fn remote_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -> bool {
     remote_rpc(
         computer,
@@ -410,6 +417,65 @@ pub(super) struct RemoteIdleWatch {
     pub(super) since: i64,
     pub(super) cue: &'static str,
     pub(super) reported_rounds: u32,
+    /// The turn it ended with was its answer to the job reminder.
+    pub(super) answered: bool,
+    /// A job it waits on was seen running since.
+    pub(super) saw_job: bool,
+}
+
+impl RemoteIdleWatch {
+    /// The round due now. As for a thread here (`WaitedJobs` in coordinators/idle_wait.rs), a job
+    /// that runs holds the clock, and a reminder it answered is not repeated until a job ends.
+    pub(super) fn due(&mut self, job_runs: bool, script_runs: bool, now: i64) -> Option<u32> {
+        let waits = self.cue == crate::coordinators::REMOTE_WAITING_CUE;
+        if job_runs || (waits && script_runs) {
+            self.since = now;
+            self.reported_rounds = 0;
+            self.saw_job = true;
+            return None;
+        }
+        if waits && self.answered && !self.saw_job {
+            return None;
+        }
+        let round = self.reported_rounds.saturating_add(1);
+        (now.saturating_sub(self.since) >= i64::from(round) * crate::coordinators::idle_round_ms())
+            .then_some(round)
+    }
+}
+
+/// Whether the newest prompt of a remote thread's chat passes `is`: its last turn answered it.
+fn chat_answers(chat: &Value, is: fn(&str) -> bool) -> bool {
+    chat.get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|message| message["role"] == "user" && message["queued"] != true)
+        .find_map(|message| {
+            let blocks = message["blocks"].as_array()?;
+            if blocks.iter().any(|block| block["type"] == "tool-result") {
+                return None;
+            }
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "text")
+                .find_map(|block| {
+                    block["text"]
+                        .as_str()
+                        .filter(|text| !text.trim().is_empty())
+                })
+        })
+        .is_some_and(is)
+}
+
+/// Cached response of `/api/readPresentationSnapshot` (`onlySessions` + `sessionsOnly`) for one
+/// connected computer, enabling `ifRevision` gating on unchanged 3s polls.
+#[derive(Clone, Debug)]
+pub(super) struct CachedRemoteSnapshot {
+    keys: Vec<(String, String)>,
+    poll_revision: String,
+    sessions: Vec<Value>,
+    fetched_at_ms: i64,
 }
 
 #[derive(Default)]
@@ -431,6 +497,9 @@ pub(super) struct RemoteSupervisorMemory {
     /// Remote finished turns already read while their coordinator was compacting and found to be
     /// non-urgent, keyed by activity marker so we do not re-fetch their chat on every tick.
     pub(super) held_by_compaction: HashMap<RemoteThreadKey, Option<i64>>,
+    /// Last `sessionsOnly` snapshot fetched from each connected computer, keyed by `server_id`,
+    /// for backward-compatible `ifRevision` poll gating.
+    pub(super) remote_snapshots: HashMap<String, CachedRemoteSnapshot>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -716,6 +785,28 @@ pub(crate) async fn deliver_remote_page_answers(
     }
 }
 
+/// Sends a message on to a chat that moved to the computer `server_id` (joined_chat/moved_away.rs).
+/// `None` when it can't be reached from here, or doesn't let this computer's agents in.
+pub(crate) async fn send_to_moved_chat(
+    server_id: &str,
+    path: &'static str,
+    params: Value,
+) -> Option<(ureq::http::StatusCode, Value)> {
+    // A send answers once the agent took it, which a busy one may do minutes later: giving up
+    // earlier would call a message that did arrive "not sent".
+    const SEND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+    let computer = crate::connected_computers::find(server_id)
+        .filter(|computer| computer.agent_access && computer.waiting.is_none())?;
+    tokio::task::spawn_blocking(move || {
+        let response = send_remote_rpc_within(&computer, path, params, false, SEND_TIMEOUT)?;
+        let status = response.status();
+        Some((status, crate::http_agent::read_json(response).ok()?))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// [`remote_rpc`] with that computer's clock (ms) as its answer's `Date` header said.
 pub(super) fn remote_rpc_dated(
     computer: &ConnectedComputer,
@@ -871,23 +962,59 @@ fn tick_computer(
     let computer =
         crate::connected_computers::find(server_id).filter(|computer| computer.agent_access);
     // Only this computer's threads (`onlySessions`, route_http/sessions.rs); an older gxserver
-    // sends its whole snapshot, which is searched the same way.
+    // ignores `onlySessions`, `sessionsOnly`, and `ifRevision` and sends its whole snapshot, which
+    // is searched the same way.
     let only_sessions: Vec<Value> = threads
         .iter()
         .map(|thread| json!({ "projectId": thread.project_id, "sessionId": thread.session_id }))
         .collect();
+    let mut requested_keys: Vec<(String, String)> = threads
+        .iter()
+        .map(|thread| (thread.project_id.clone(), thread.session_id.clone()))
+        .collect();
+    requested_keys.sort_unstable();
+    requested_keys.dedup();
+    let cached_poll = computer.as_ref().and_then(|_| {
+        memory
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_snapshots
+            .get(server_id)
+            .filter(|cached| {
+                let any_working = cached.sessions.iter().any(|session| {
+                    session.get("activity").and_then(Value::as_str) == Some("working")
+                });
+                let max_age_ms = if any_working {
+                    WORKING_SNAPSHOT_CACHE_MAX_AGE_MS
+                } else {
+                    IDLE_SNAPSHOT_CACHE_MAX_AGE_MS
+                };
+                cached.keys == requested_keys
+                    && now >= cached.fetched_at_ms
+                    && now - cached.fetched_at_ms < max_age_ms
+            })
+            .cloned()
+    });
+    let mut snapshot_params = json!({
+        "onlySessions": only_sessions,
+        "sessionsOnly": true,
+    });
+    if let Some(cached) = cached_poll.as_ref() {
+        snapshot_params["ifRevision"] = Value::String(cached.poll_revision.clone());
+    }
     let snapshot = computer.as_ref().and_then(|computer| {
-        remote_rpc(
-            computer,
-            "/api/readPresentationSnapshot",
-            json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
-        )
+        remote_rpc(computer, "/api/readPresentationSnapshot", snapshot_params)
     });
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let (Some(computer), Some(snapshot)) = (computer, snapshot) else {
+        memory
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_snapshots
+            .remove(server_id);
         for thread in &threads {
             if record_remote_thread_progress(
                 &db,
@@ -909,11 +1036,56 @@ fn tick_computer(
         }
         return Vec::new();
     };
-    let sessions = snapshot
-        .pointer("/snapshot/sessions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let sessions = if snapshot.get("unchanged").and_then(Value::as_bool) == Some(true) {
+        if let Some(cached) = cached_poll {
+            cached.sessions
+        } else {
+            // Defensive fallback: only happens if a peer answered `unchanged: true` without us
+            // having a cached copy (never occurs under normal operation).
+            memory
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remote_snapshots
+                .remove(server_id);
+            let Some(fresh) = remote_rpc(
+                &computer,
+                "/api/readPresentationSnapshot",
+                json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
+            ) else {
+                return Vec::new();
+            };
+            fresh
+                .pointer("/snapshot/sessions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        }
+    } else {
+        let sessions = snapshot
+            .pointer("/snapshot/sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let poll_revision = snapshot
+            .get("pollRevision")
+            .and_then(Value::as_str)
+            .filter(|rev| !rev.is_empty());
+        let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(poll_revision) = poll_revision {
+            guard.remote_snapshots.insert(
+                server_id.to_string(),
+                CachedRemoteSnapshot {
+                    keys: requested_keys,
+                    poll_revision: poll_revision.to_string(),
+                    sessions: sessions.clone(),
+                    fetched_at_ms: now,
+                },
+            );
+        } else {
+            guard.remote_snapshots.remove(server_id);
+        }
+        sessions
+    };
     let mut reports = Vec::new();
     for thread in threads {
         let key = thread.key();
@@ -982,7 +1154,7 @@ fn tick_computer(
         // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
         // chat. A computer that answers no read keeps today's "answer it there".
         // A working agent that asks only on its screen (and Antigravity) is read too, as the
-        // coordinator's own pass probes such a thread here (coordinator_runtime.rs
+        // coordinator's own pass probes such a thread here (coordinator_runtime/
         // `refresh_thread_screen_waits`).
         let agent = session
             .as_ref()
@@ -992,6 +1164,9 @@ fn tick_computer(
         let mut job_runs = observation == RemoteObservation::Idle
             && crate::coordinators::remote_thread_read(&key)
                 .is_some_and(|read| read["jobRuns"] == true);
+        let mut script_runs = observation == RemoteObservation::Idle
+            && crate::coordinators::remote_thread_read(&key)
+                .is_some_and(|read| read["scriptRuns"] == true);
         let asks_on_screen = observation == RemoteObservation::Working
             && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
                 || agent == Some("antigravity"));
@@ -1008,6 +1183,9 @@ fn tick_computer(
                 .clone()
                 .or_else(|| crate::coordinators::remote_thread_read(&key));
             job_runs = known.as_ref().is_some_and(|read| read["jobRuns"] == true);
+            script_runs = known
+                .as_ref()
+                .is_some_and(|read| read["scriptRuns"] == true);
             if known
                 .as_ref()
                 .is_some_and(|read| read["state"] == "waiting")
@@ -1085,24 +1263,15 @@ fn tick_computer(
                     guard.remote_idles.remove(&key);
                     Some(RemoteReport::Closed)
                 }
-                RemoteObservation::Idle => {
-                    let round_ms = crate::coordinators::idle_round_ms();
-                    guard
-                        .remote_idles
-                        .get(&key)
-                        .filter(|_| !job_runs)
-                        .and_then(|watch| {
-                            let next_round = watch.reported_rounds.saturating_add(1);
-                            let elapsed = now.saturating_sub(watch.since);
-                            (elapsed >= i64::from(next_round) * round_ms).then_some(
-                                RemoteReport::IdleCue {
-                                    round: next_round,
-                                    since: watch.since,
-                                    cue: watch.cue,
-                                },
-                            )
+                RemoteObservation::Idle => guard.remote_idles.get_mut(&key).and_then(|watch| {
+                    watch
+                        .due(job_runs, script_runs, now)
+                        .map(|round| RemoteReport::IdleCue {
+                            round,
+                            since: watch.since,
+                            cue: watch.cue,
                         })
-                }
+                }),
                 RemoteObservation::Sleeping => None,
             }
         };
@@ -1256,6 +1425,9 @@ fn check_remote_stall(
         None
     };
     watch.record(now, reading, screen);
+    if crate::owner_asks::waits_in_chat(chat.as_ref()) {
+        watch.hold(now);
+    }
 }
 
 /// The message a quiet thread on another computer is nudged with, typed there under a send id
@@ -1264,11 +1436,16 @@ fn nudge_remote_idle_thread(
     computer: &ConnectedComputer,
     thread: &RemoteThreadRecord,
     since: i64,
+    cue: &str,
 ) -> std::result::Result<(), String> {
     let params = json!({
         "projectId": thread.project_id,
         "sessionId": thread.session_id,
-        "text": "You stopped before finishing your task. Carry on from where you left off.",
+        "text": if cue == crate::coordinators::REMOTE_WAITING_CUE {
+            crate::coordinators::IDLE_NUDGE_MESSAGE
+        } else {
+            crate::coordinators::REMOTE_CARRY_ON_MESSAGE
+        },
         "sendRequestId": format!(
             "remote-idle-nudge:{}:{}:{}:{}",
             thread.server_id, thread.project_id, thread.session_id, since
@@ -1496,7 +1673,7 @@ async fn deliver(
             let nudge = if round == 1 && allow_heal {
                 let (computer, thread) = (report.computer.clone(), report.thread.clone());
                 let sent = tokio::task::spawn_blocking(move || {
-                    nudge_remote_idle_thread(&computer, &thread, since)
+                    nudge_remote_idle_thread(&computer, &thread, since, cue)
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
@@ -1855,7 +2032,12 @@ async fn deliver(
                         && !remote_earlier_has_real
                         && !excerpt.trim().is_empty()
                         && (crate::coordinators::should_hold_finished_text(&excerpt)
-                            || crate::coordinators::still_working_text_holds(&excerpt))
+                            || crate::coordinators::still_working_text_holds(&excerpt)
+                            || (chat.as_ref().is_some_and(|chat| {
+                                chat_answers(chat, crate::coordinators::is_reminder_text)
+                            }) && crate::coordinators::reminder_answer_has_nothing_new(
+                                &excerpt,
+                            )))
                     {
                         held_progress_reply = Some(excerpt.clone());
                         let headline = crate::coordinators::report_headline(&excerpt, 140);
@@ -2047,13 +2229,24 @@ async fn deliver(
                     }
                 }
                 RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
-                    if let Some(cue) = crate::coordinators::classify_remote_idle_cue(&excerpt) {
+                    let answered = chat.as_ref().is_some_and(|chat| {
+                        chat_answers(chat, crate::coordinators::is_job_reminder_text)
+                    });
+                    let cue =
+                        crate::coordinators::classify_remote_idle_cue(&excerpt).or_else(|| {
+                            (answered
+                                && crate::coordinators::reminder_answer_has_nothing_new(&excerpt))
+                            .then_some(crate::coordinators::REMOTE_WAITING_CUE)
+                        });
+                    if let Some(cue) = cue {
                         memory.remote_idles.insert(
                             key.clone(),
                             RemoteIdleWatch {
                                 since: now_ms(),
                                 cue,
                                 reported_rounds: 0,
+                                answered,
+                                saw_job: false,
                             },
                         );
                     } else {
@@ -2300,5 +2493,58 @@ mod tests {
             wait_without_prompt(Some(&native), false, Some(&card)),
             Some(("relay:k1".to_string(), "Which one?".to_string()))
         );
+    }
+}
+
+#[cfg(test)]
+mod idle_cue_tests {
+    use super::*;
+
+    fn watch(answered: bool) -> RemoteIdleWatch {
+        RemoteIdleWatch {
+            since: 0,
+            cue: crate::coordinators::REMOTE_WAITING_CUE,
+            reported_rounds: 0,
+            answered,
+            saw_job: false,
+        }
+    }
+
+    #[test]
+    fn a_remote_thread_is_reminded_once_until_its_job_ends() {
+        let round = crate::coordinators::idle_round_ms();
+        assert_eq!(watch(false).due(false, false, round), Some(1));
+        assert_eq!(watch(true).due(false, false, 20 * round), None);
+        // Its script runs for hours, then ends: a round later it is reminded.
+        let mut waits = watch(true);
+        assert_eq!(waits.due(false, true, 20 * round), None);
+        assert_eq!(waits.due(false, false, 20 * round + 1), None);
+        assert_eq!(waits.due(false, false, 21 * round), Some(1));
+        // A script left behind does not hide a thread that stopped mid-task.
+        let mut stopped = RemoteIdleWatch {
+            cue: "said it was about to continue and stopped",
+            ..watch(true)
+        };
+        assert_eq!(stopped.due(false, true, round), Some(1));
+    }
+
+    #[test]
+    fn the_newest_prompt_says_what_a_chat_answered() {
+        let user = |text: &str| json!({"role": "user", "blocks": [{"type": "text", "text": text}]});
+        let result = json!({"role": "user", "blocks": [{"type": "tool-result"}]});
+        let reminder = format!(
+            "{}\n\n<ghostex-system>",
+            crate::coordinators::IDLE_NUDGE_MESSAGE
+        );
+        let chat = json!({"messages": [user("Build it"), user(&reminder), result]});
+        assert!(chat_answers(
+            &chat,
+            crate::coordinators::is_job_reminder_text
+        ));
+        let chat = json!({"messages": [user(&reminder), user("Build it")]});
+        assert!(!chat_answers(
+            &chat,
+            crate::coordinators::is_job_reminder_text
+        ));
     }
 }

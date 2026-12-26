@@ -367,6 +367,11 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.returned_prompt.clone()));
 
+    folded.result.state.opened_chat = side
+        .opened_chat
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.opened_chat.clone()));
+
     folded.result.state.coordinator_threads = if stale_inbox_version {
         previous_side.and_then(|state| state.coordinator_threads.clone())
     } else {
@@ -393,6 +398,13 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         side.secret_requests
             .clone()
             .or_else(|| previous_side.and_then(|state| state.secret_requests.clone()))
+    };
+    folded.result.state.owner_asks = if stale_inbox_version {
+        previous_side.and_then(|state| state.owner_asks.clone())
+    } else {
+        side.owner_asks
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.owner_asks.clone()))
     };
 
     folded.result.state.needs_you = if stale_inbox_version {

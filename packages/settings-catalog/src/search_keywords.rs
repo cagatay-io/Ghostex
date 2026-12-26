@@ -128,8 +128,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "filesZoomPercent"
         | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
-        // What people call the mesh, and the buttons and menu rows of its card.
+        // What people call it, its names until 2026-12-25 among them, and the buttons of its card.
         "computerMesh" => &[
+            "your mesh",
+            "change main computer",
             "add to mesh",
             "remove from mesh",
             "leave mesh",
@@ -360,7 +362,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "modifier keys",
             "trackpad gesture",
             "two finger swipe",
-            "change lanes",
+            "change project",
             "canvas",
         ],
         crate::swipe_keys::FLOW_SIDEWAYS_KEY => &[

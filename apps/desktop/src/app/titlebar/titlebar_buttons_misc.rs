@@ -35,9 +35,15 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::progress_indicators::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The titlebar update affordance: renders while a Ghostex update is available or downloading,
@@ -232,6 +238,8 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         div()
             .id("ghostex-gpui-titlebar-prompt-editor")
+            .role(gpui::Role::Button)
+            .aria_label(ghostex_i18n::tr("Prompt Editor"))
             .relative()
             .flex()
             .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -276,6 +284,8 @@ impl GhostexGpuiApp {
         let clears_agents_focus_mode = signature.clears_agents_focus_mode;
         div()
             .id("ghostex-gpui-titlebar-exit-focus")
+            .role(gpui::Role::Button)
+            .aria_label(signature.label.clone())
             .relative()
             .flex()
             .h(px(TITLEBAR_MODE_TAB_HEIGHT))

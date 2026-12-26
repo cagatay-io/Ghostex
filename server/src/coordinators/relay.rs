@@ -9,7 +9,7 @@
 //!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! The user changed the rule above for Autopilot. Asked whether Autopilot may answer approval cards, they said "yes if it's enabled in the page". So Settings > Autopilot has "Answer approval cards", off by default; while it is on and Autopilot covers the session, Ghostex itself (gxserver's watcher, server/src/server/autopilot_answers.rs) answers the thread's own card, within the tier and never across a hard limit the user left off, and logs it. Agents still never answer one: the CLI keeps refusing an agent's answer to a relayed card, and the supervisor agent can only answer questions through `ghostex autopilot decide`. While the toggle is off, the user's click stays the only way.
-//! SEE-ALSO: server/src/coordinators/panel.rs (rows and summary), server/src/session_chat_send/answer_http.rs (the relayed lane), server/src/server/coordinator_runtime.rs (the report re-check), packages/gx-chat-core/src/extras/relayed_approvals.rs (the card).
+//! SEE-ALSO: server/src/coordinators/panel.rs (rows and summary), server/src/session_chat_send/answer_http.rs (the relayed lane), server/src/server/coordinator_runtime/ (the report re-check), packages/gx-chat-core/src/extras/relayed_approvals.rs (the card).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -18,7 +18,9 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use crate::agents::session_chat_prompt_setting;
-use crate::connectors::{connector_card_labels, connector_card_outcome, ConnectorCardAnswer};
+use crate::connectors::{
+    connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
+};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::session_chat_interactive::{
@@ -117,7 +119,9 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .and_then(Value::as_str)
             == Some(crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE);
     let (kind, key) = match &stored {
-        Some(prompt) if crate::connectors::is_connector_card(prompt) => (
+        // Its summary is being written: nothing to answer.
+        Some(_) if crate::model_switch_question::writes_summary(session) => return None,
+        Some(prompt) if is_users_card(prompt) => (
             "connector",
             short_hash(stored_text.as_deref().unwrap_or_default()),
         ),
@@ -414,11 +418,24 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
         .then(|| live.card["prompt"]["toolUseId"].as_str())
         .flatten()
         .and_then(connector_card_outcome);
-    let label = |index: usize| live.card["labels"][index].as_str().unwrap_or_default();
+    let labels: Vec<String> = live.card["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|label| label.as_str().map(str::to_string))
+        .collect();
     let (status, answer) = match connector_outcome {
-        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", label(0)),
-        Some(ConnectorCardAnswer::Always) => ("answeredInThread", label(1)),
-        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(2)),
+        Some(
+            picked @ (ConnectorCardAnswer::Approve
+            | ConnectorCardAnswer::Always
+            | ConnectorCardAnswer::AlwaysApp
+            | ConnectorCardAnswer::Deny),
+        ) => (
+            "answeredInThread",
+            connector_card_label_of(&labels, picked).unwrap_or_default(),
+        ),
+        Some(ConnectorCardAnswer::Held) => ("answeredInThread", "Held by Autopilot"),
+        Some(ConnectorCardAnswer::Unread) => ("movedOn", ""),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),
         Some(ConnectorCardAnswer::Cancelled | ConnectorCardAnswer::Restarting) => ("movedOn", ""),
         None if replaced => ("movedOn", ""),
@@ -971,6 +988,13 @@ pub fn refuse_agent_answer(
     Some(refused(
         "Only the user can answer this thread's approval: it is waiting on its card in the coordinator's chat. Tell the user it is there; never answer it for them.",
     ))
+}
+
+/// Whether a question card is the user's to answer, never the coordinator's: a Connectors card, or
+/// Claude asking whether another model may carry on (model_switch_question.rs).
+pub(crate) fn is_users_card(prompt: &SessionChatInteractivePrompt) -> bool {
+    crate::connectors::is_connector_card(prompt)
+        || crate::model_switch_question::is_model_switch_question(prompt)
 }
 
 /// Whether `kind` is an answer a relayed card sends (an approval's pick, not a plain message).

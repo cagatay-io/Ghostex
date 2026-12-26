@@ -8,7 +8,7 @@
 //! CDXC:SessionSleep 2026-11-06 WHY:
 //! Nothing noticed a daemon that was SIGKILLed: zmx sends no exit event, the desktop only closes its tab when the attach client ends, and the provider pass that marks a row `missing` (server/session_state_sync.rs) runs only inside client reads and deliberately keeps a restorable agent `running` for wake-on-open, so a dead session waited for someone to open it while its stale "working" hook state kept the stall watches reporting it.
 //! Only a daemon this gxserver saw alive is ever healed: daemons a reboot or shutdown ended are resumed by the computer-startup pass (computer_startup/resume_after_restart.rs), and a wire-generation cycle at startup sleeps the sessions it ends. A daemon must stay gone for `GONE_CONFIRM_MS` and the row is read again right before the restart, so a sleep, close or account switch (which kill the daemon a moment before writing the row) is never mistaken for a crash. A shell the user ended with `exit` after the agent quit is left alone: an agent process must have been seen in the session (or its hooks said it was working) when the daemon was last alive. The row is not marked `missing` here: a logout ends the daemons a moment before gxserver, and the computer-startup pass needs those rows to still say `exists`.
-//! SEE-ALSO: server/src/server/session_self_heal_runtime.rs, server/src/server/coordinator_runtime.rs (the hold and the report), server/src/server/session_stall_runtime.rs and server/src/coordinators/stall.rs (`QuietOwner::Heal`), server/src/coordinators/playbook.md.
+//! SEE-ALSO: server/src/server/session_self_heal_runtime.rs, server/src/server/coordinator_runtime/ (the hold and the report), server/src/server/session_stall_runtime.rs and server/src/coordinators/stall.rs (`QuietOwner::Heal`), server/src/coordinators/playbook.md.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,6 +32,13 @@ pub const AGENT_CHECK_EVERY_MS: i64 = 10_000;
 pub const CARRY_ON_MESSAGE: &str = "Your session stopped unexpectedly and was restarted on the same conversation; check where you were and carry on.";
 
 static SERVER_STOPPING: AtomicBool = AtomicBool::new(false);
+static GAVE_UP_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever any session's gave-up state (`gave_up_sessions` /
+/// `attention_detail`) changes.
+pub(crate) fn gave_up_generation() -> u64 {
+    GAVE_UP_GEN.load(Ordering::Acquire)
+}
 
 /// Called when gxserver starts to stop (`broadcast_server_stopping`): from then on nothing is
 /// restarted, since a stop-all ends every daemon on purpose.
@@ -178,8 +185,13 @@ pub fn observe(sightings: Vec<Sighting>, now: i64) -> TickOutcome {
         .iter()
         .map(|sighting| sighting.key.clone())
         .collect();
-    book.watched
-        .retain(|key, watched| watched.in_flight || seen.contains(key));
+    book.watched.retain(|key, watched| {
+        let keep = watched.in_flight || seen.contains(key);
+        if !keep && watched.gave_up_at.is_some() {
+            GAVE_UP_GEN.fetch_add(1, Ordering::Release);
+        }
+        keep
+    });
     for sighting in sightings {
         let watched = book.watched.entry(sighting.key.clone()).or_default();
         if sighting.daemon_alive {
@@ -195,7 +207,9 @@ pub fn observe(sightings: Vec<Sighting>, now: i64) -> TickOutcome {
                 None => {}
             }
             // Open again (the user opened it, which wakes it): it no longer needs attention.
-            watched.gave_up_at = None;
+            if watched.gave_up_at.take().is_some() {
+                GAVE_UP_GEN.fetch_add(1, Ordering::Release);
+            }
             if !watched.in_flight {
                 watched.failures = 0;
             }
@@ -221,6 +235,7 @@ pub fn observe(sightings: Vec<Sighting>, now: i64) -> TickOutcome {
         watched.restarts.retain(|at| now - at < RESTART_WINDOW_MS);
         if watched.restarts.len() >= MAX_RESTARTS_PER_WINDOW {
             watched.gave_up_at = Some(now);
+            GAVE_UP_GEN.fetch_add(1, Ordering::Release);
             outcome
                 .gave_up
                 .push((sighting.key, GiveUpReason::StoppedRepeatedly));
@@ -277,12 +292,14 @@ pub fn finish_heal(key: &SessionKey, now: i64, outcome: HealOutcome) -> Option<G
                     [(watched.failures - 1).min(RETRY_AFTER_FAILURE_MS.len() - 1)];
             if watched.restarts.len() >= MAX_RESTARTS_PER_WINDOW {
                 watched.gave_up_at = Some(now);
+                GAVE_UP_GEN.fetch_add(1, Ordering::Release);
                 return Some(GiveUpReason::RestartFailed(error));
             }
             None
         }
         HealOutcome::Hopeless(reason) => {
             watched.gave_up_at = Some(now);
+            GAVE_UP_GEN.fetch_add(1, Ordering::Release);
             Some(reason)
         }
     }
@@ -328,6 +345,7 @@ pub fn forget_give_up(key: &SessionKey) -> bool {
         return false;
     };
     watched.gave_up_at = None;
+    GAVE_UP_GEN.fetch_add(1, Ordering::Release);
     watched.restarts.clear();
     watched.failures = 0;
     watched.next_try_at = 0;
