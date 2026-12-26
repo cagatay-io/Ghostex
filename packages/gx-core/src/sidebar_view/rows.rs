@@ -582,6 +582,7 @@ mod agent_icon_tests {
             session_tags: true,
             show_coordinator_links: false,
             side_chat_needs: &Default::default(),
+            store: &Default::default(),
         };
         let key = SessionKey::local("P1", "S1");
         session_row(key, &session, None, None, &context).agent_icon

@@ -112,6 +112,7 @@ pub(super) fn resolve_staged_agent_row(
                 .filter(|v| {
                     !v.is_empty()
                         && !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(v)
+                        && ghostex_gx_protocol::agent_presets::agent_offers_model(&agent_id, v)
                 })
             {
                 if default_model.as_deref() != Some(explicit) {

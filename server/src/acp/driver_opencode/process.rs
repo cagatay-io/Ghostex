@@ -339,8 +339,12 @@ pub(super) fn spawn_and_init_opencode(
     let mut cmd = Command::new(&cfg.prog);
     super::super::child_lifetime::end_with_host(&mut cmd);
     // CDXC:AgentProviders 2026-12-22 WHY: variables the user set for OpenCode's own server (`opencode service set env`, how Neon's gateway gets its address) reach only OpenCode's background service, and a Native chat runs a server of its own. A variable this shell already has wins.
+    let mut inline_config = std::env::var("OPENCODE_CONFIG_CONTENT").ok();
     for (key, value) in crate::session_chat_opencode::service_env() {
         if std::env::var_os(&key).is_none() {
+            if key == "OPENCODE_CONFIG_CONTENT" {
+                inline_config = Some(value.clone());
+            }
             cmd.env(key, value);
         }
     }
@@ -354,9 +358,9 @@ pub(super) fn spawn_and_init_opencode(
         }
     }
     // Ghostex's connector tools for this chat's own server (connectors/agent/launch.rs).
-    if let Some(content) = crate::connectors::opencode_connector_config_content(
-        std::env::var("OPENCODE_CONFIG_CONTENT").ok().as_deref(),
-    ) {
+    if let Some(content) =
+        crate::connectors::opencode_connector_config_content(inline_config.as_deref())
+    {
         cmd.env("OPENCODE_CONFIG_CONTENT", content);
     }
     cmd.args(["serve", "--hostname=127.0.0.1", &format!("--port={port}")])
