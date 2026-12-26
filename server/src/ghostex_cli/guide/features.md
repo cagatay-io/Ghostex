@@ -705,7 +705,7 @@ Themes, dual Dark/Light setups, artwork, window transparency, animated backgroun
 
 Hides emails, API keys, tokens, IPs, SSH hosts, pairing codes, account names, and home paths across UI, chats, terminals, Files/Changes, and Live pages while streaming or recording, and covers non-localhost web views.
 
-- **Open / enable**: **Off by default** (syncs across devices). Toggle in **Settings > Broadcast Mode**, Quick Access ("Toggle Broadcast Mode"), tray menu, or `ghostex broadcast on|off|status`. Auto-enables during Remote screen / phone screen recording while `broadcastAutoOn` is on. **Hide emails** (`hideAccountEmails`) masks account emails even when Broadcast mode is off.
+- **Open / enable**: **Off by default** (syncs across devices). Toggle in **Settings > Broadcast Mode**, Quick Access ("Toggle Broadcast Mode"), tray menu, or `ghostex broadcast on|off|status`. Auto-enables during Remote screen / phone screen recording while `broadcastAutoOn` is on. It also masks private values in the iPhone Live Activity's session, agent and project names, from its next update. **Hide emails** (`hideAccountEmails`) masks account emails even when Broadcast mode is off.
 - **Gotchas**: Copy still copies real text and agents receive real text (with a note not to print secrets). Cannot redact text inside images, other apps, or plain-word passwords; on iPhone, covers the entire terminal.
 
 ### When your computer starts (start at login, resume after a restart)
