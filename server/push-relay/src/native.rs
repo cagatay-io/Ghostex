@@ -62,7 +62,7 @@ pub const BACKGROUND_KIND: &str = "background";
 /// The longest envelope, in base64 characters: with every other field at its limit, the payload stays under Apple's
 /// 4 KB as long as the identifiers hold no characters JSON escapes (`"` or `\`); a payload that grows past it is
 /// refused with 413 by the size check before sending.
-pub const MAX_ENVELOPE_CHARS: usize = 3072;
+pub const MAX_ENVELOPE_CHARS: usize = 2880;
 /// The envelope's format version, its first byte once decoded; then a 12-byte nonce, then the ciphertext with its
 /// 16-byte tag.
 pub const ENVELOPE_VERSION: u8 = 1;

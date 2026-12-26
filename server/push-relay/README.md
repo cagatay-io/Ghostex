@@ -35,7 +35,7 @@ A Live Activity update (the times are examples; the relay checks them against it
 | `dismissalDate` | `end` only, from one minute ago to 4 hours ahead; on `update` or `start` the relay answers 400 `dismissalDate is for end only.` |
 | `priority` | 5 or 10 |
 | `kind` | an event of the table below, `background`, or an event this relay does not know yet (1 to 64 printable ASCII characters without spaces): that alert shows "Open Ghostex to see what is new" and is `other` in the log |
-| `envelope` | optional; standard base64 with padding, at most 3072 bytes (413 above, checked before its form; for base64 bytes and characters are the same), decoding to the byte `1`, a 12-byte nonce and at least 16 more bytes. Sent unchanged as top-level `envelope`; the relay never decrypts it and cannot tell a ciphertext from other bytes. |
+| `envelope` | optional; standard base64 with padding, at most 2880 bytes (413 above, checked before its form; for base64 bytes and characters are the same), decoding to the byte `1`, a 12-byte nonce and at least 16 more bytes. Sent unchanged as top-level `envelope`; the relay never decrypts it and cannot tell a ciphertext from other bytes. |
 | `threadId` | optional; 1 to 129 printable ASCII characters without spaces, taken whole (gxserver sends `<machineId>:<sessionId>`, and a machine id may hold a `:` itself); sent as `aps.thread-id` |
 | `data` | optional; `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`), optional `openSessionId` (1 to 64 such characters; the session a tap opens instead of `sessionId`, as in gxserver's Expo push), optional `inboxItem` (1 to 128 such characters; the line of the Inbox a tap opens), optional `url` (a link starting with `ghostex://`, at most 128 such characters; the app link a tap follows, as in gxserver's Expo push, `server/src/push/message.rs`; for an agent that waits on a window gxserver sends `ghostex://remote-screen?…` with the window's and the screen's number instead of the Expo push's `screenTarget`, `server/src/push/relay_alert.rs`). Any other link fails the request with 400; any other key is left out of the push. `data.kind` is checked only for form. Sent as top-level `data`. |
 | `sound` | optional; `default`, or a sound file the phone app bundles: letters, digits, `_` and `-`, then `.caf`, `.wav` or `.aiff`, at most 64 characters in all (the rule of gxserver's `server/src/push/sounds.rs`). Sent as `aps.sound`; without it the alert is silent |
@@ -60,10 +60,10 @@ Answers of the push routes (JSON with `ok`):
 | Status | `error` | Meaning |
 | --- | --- | --- |
 | 200 | | Apple answered 200 (`apnsId`). Whether a phone shows the push is checked on the phone. |
-| 400 | `bad-request` | Not JSON, or a field missing, unknown or out of range (`detail` says which). |
+| 400 | `bad-request` | Not JSON, or a field missing or out of range, or unknown on a route other than `/push/v1/alert`, which leaves unknown fields out (`detail` says which). |
 | 408 | `too-slow` | The body did not arrive within 10 seconds (see Checks, step 0). |
 | 410 | `token-gone` | Apple answered 410, `BadDeviceToken`, `Unregistered` or `DeviceTokenNotForTopic` (`appleStatus`, `appleReason`), or, without those two fields, the relay still remembers such an answer (see Lifetimes). Drop the token. |
-| 413 | `too-large` | The payload for Apple over 4096 bytes, or an envelope over 3072 bytes. |
+| 413 | `too-large` | The payload for Apple over 4096 bytes, or an envelope over 2880 bytes. |
 | 413 | (not JSON) | Body over Caddy's `max_size` (8KB / 16KB) or the relay's (8 KiB / 16 KiB), before the route's code. |
 | 429 | `rate-limited` | A relay limit or no slot to Apple (see Checks); `retryAfter` seconds and `Retry-After`. |
 | 429 | `apple` | Apple answered 429 (`appleStatus`, `appleReason`; Apple's documentation lists the reasons). No `retryAfter`. |
